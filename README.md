@@ -83,7 +83,7 @@ git -C "$DEMO" init -b main
 BLOG_CONTENT_BASE_DIR="$DEMO" BLOG_CMS_DB="$DEMO/cms.db" HOST=127.0.0.1 PORT=5287 pnpm dev
 ```
 
-Then open http://127.0.0.1:5287. Try **Reference demo**, accept a reference change, and open **history**. Enable the post's **Publish** checkmark in the editor, then select it in the **Publish** view to review staging.
+Then go to http://127.0.0.1:5287. Try **Reference demo**, accept a reference change, and open **history**. Enable the post's **Publish** checkmark in the editor, then select it in the **Publish** view to review staging.
 
 The first request runs a one-time import that changes the folder it points at, which is why it must be a disposable copy. It imports Markdown posts recursively from `content/` into SQLite and deletes unpublished originals (all sample posts have no recorded publication). It commits deletions of tracked files, writes `.cms/cms-backup.db`, commits that backup and attempts to push `main`. The demo has no `origin`; that backup push failure is ignored. Git needs a configured author to make the backup commit. The demo supports editing, reference diffs, revisions and Publish review; a successful publish needs a real blog build and remote.
 
