@@ -1,0 +1,59 @@
+import assert from 'node:assert/strict';
+import { altFromName, imageFiles, insertImages, uploadImage, type ImageStatus } from './image-upload.ts';
+
+const png = new File([new Uint8Array([1])], 'my-cat_photo.png', { type: 'image/png' });
+const pasted = new File([new Uint8Array([1])], 'image.png', { type: 'image/png' });
+const pdf = new File([new Uint8Array([1])], 'doc.pdf', { type: 'application/pdf' });
+
+const transfer = (files: File[], text = '') =>
+	({ files, getData: (type: string) => (type === 'text/plain' ? text : '') }) as unknown as DataTransfer;
+
+assert.deepEqual(imageFiles(null, 'drop'), []);
+assert.deepEqual(imageFiles(transfer([png, pdf]), 'drop'), [png]);
+assert.deepEqual(imageFiles(transfer([png], 'hello'), 'paste'), []);
+assert.deepEqual(imageFiles(transfer([png], '  '), 'paste'), [png]);
+assert.deepEqual(imageFiles(transfer([png], 'hello'), 'drop'), [png]);
+
+assert.equal(altFromName('my-cat_photo.png'), 'my cat photo');
+assert.equal(altFromName('image.png'), '');
+assert.equal(altFromName('a [b] c.jpg'), 'a b c');
+assert.equal(altFromName('noext'), 'noext');
+assert.equal(altFromName('archive.tar.gz'), 'archive.tar');
+
+const url = '/img/0123456789abcdef.png';
+const reply = (status: number, body: unknown) => (async () =>
+	new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
+
+assert.equal(await uploadImage(png, reply(200, { url, name: '0123456789abcdef.png', bytes: 1 })), url);
+await assert.rejects(uploadImage(png, reply(415, { error: 'not an image' })), /not an image/);
+await assert.rejects(uploadImage(png, reply(500, 'x')), /HTTP 500/);
+await assert.rejects(uploadImage(png, reply(200, { url: 'javascript:alert(1)' })), /unexpected/);
+await assert.rejects(
+	uploadImage(png, (async () => { throw new TypeError('boom'); }) as unknown as typeof fetch),
+	/network error/
+);
+
+async function run(files: File[], fetchFn: typeof fetch) {
+	const inserted: string[] = [];
+	const statuses: ImageStatus[] = [];
+	await insertImages(files, (md) => void inserted.push(md), (s) => void statuses.push(s), fetchFn);
+	return { inserted, statuses };
+}
+
+const ok = reply(200, { url });
+let r = await run([png, pasted], ok);
+assert.deepEqual(r.inserted, [`![my cat photo](${url})`, `![](${url})`]);
+assert.deepEqual(r.statuses.at(-1), { text: '', error: false });
+
+r = await run([png], reply(413, { error: 'too large' }));
+assert.deepEqual(r.inserted, []);
+assert.deepEqual(r.statuses.at(-1), { text: 'Image upload failed: too large', error: true });
+
+let calls = 0;
+r = await run(Array(11).fill(png), (async () => { calls++; return new Response('{}'); }) as unknown as typeof fetch);
+assert.equal(calls, 0);
+assert.deepEqual(r.inserted, []);
+assert.equal(r.statuses[0].error, true);
+
+r = await run([], ok);
+assert.deepEqual(r.statuses, []);
