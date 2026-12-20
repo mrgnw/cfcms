@@ -37,3 +37,20 @@ test('ignores remote URLs, malformed local paths and Markdown examples in code',
 	].join('\n');
 	assert.deepEqual(extractImageReferences(body), []);
 });
+
+test('extracts local image names from HTML img tags outside code', () => {
+	const body = [
+		'<img alt="a" src="/img/5555555555555555.png">',
+		'',
+		"Inline <img src='/img/6666666666666666.jpg' /> tag.",
+		'',
+		'<figure><img src=/img/7777777777777777.gif></figure>',
+		'',
+		'`<img src="/img/8888888888888888.png">`'
+	].join('\n');
+	assert.deepEqual(extractImageReferences(body).sort(), [
+		'5555555555555555.png',
+		'6666666666666666.jpg',
+		'7777777777777777.gif'
+	]);
+});
