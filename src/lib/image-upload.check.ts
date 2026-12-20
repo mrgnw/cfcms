@@ -5,14 +5,26 @@ const png = new File([new Uint8Array([1])], 'my-cat_photo.png', { type: 'image/p
 const pasted = new File([new Uint8Array([1])], 'image.png', { type: 'image/png' });
 const pdf = new File([new Uint8Array([1])], 'doc.pdf', { type: 'application/pdf' });
 
-const transfer = (files: File[], text = '') =>
-	({ files, getData: (type: string) => (type === 'text/plain' ? text : '') }) as unknown as DataTransfer;
+const transfer = (files: File[], text = '', html = '') =>
+	({
+		files,
+		getData: (type: string) => (type === 'text/plain' ? text : type === 'text/html' ? html : '')
+	}) as unknown as DataTransfer;
 
 assert.deepEqual(imageFiles(null, 'drop'), []);
 assert.deepEqual(imageFiles(transfer([png, pdf]), 'drop'), [png]);
 assert.deepEqual(imageFiles(transfer([png], 'hello'), 'paste'), []);
 assert.deepEqual(imageFiles(transfer([png], '  '), 'paste'), [png]);
 assert.deepEqual(imageFiles(transfer([png], 'hello'), 'drop'), [png]);
+assert.deepEqual(imageFiles(transfer([png], 'my-cat_photo.png'), 'paste'), [png]);
+assert.deepEqual(imageFiles(transfer([png, pasted], 'my-cat_photo.png\nimage.png'), 'paste'), [png, pasted]);
+assert.deepEqual(imageFiles(transfer([png], 'my-cat_photo.png\nnotes.txt'), 'paste'), []);
+const imgHtml = '<meta charset="utf-8"><img src="https://example.com/cat.png" alt="cat">';
+assert.deepEqual(imageFiles(transfer([pasted], '', imgHtml), 'paste'), [pasted]);
+assert.deepEqual(imageFiles(transfer([pasted], 'https://example.com/cat.png', imgHtml), 'paste'), [pasted]);
+assert.deepEqual(imageFiles(transfer([pasted], 'A cat', '<p>A cat <img src="x.png"></p>'), 'paste'), []);
+assert.deepEqual(imageFiles(transfer([pasted], '', '<style>p{}</style><img src="x.png">&nbsp;'), 'paste'), [pasted]);
+assert.deepEqual(imageFiles(transfer([pdf], ''), 'paste'), []);
 
 assert.equal(altFromName('my-cat_photo.png'), 'my cat photo');
 assert.equal(altFromName('image.png'), '');

@@ -6,8 +6,26 @@ export type ImageStatus = { text: string; error: boolean };
 
 export function imageFiles(data: DataTransfer | null, kind: 'paste' | 'drop'): File[] {
 	if (!data || data.files.length === 0) return [];
-	if (kind === 'paste' && data.getData('text/plain').trim() !== '') return [];
-	return Array.from(data.files).filter((file) => file.type.startsWith('image/'));
+	const images = Array.from(data.files).filter((file) => file.type.startsWith('image/'));
+	if (kind === 'paste' && images.length > 0 && isTextPaste(data, images)) return [];
+	return images;
+}
+
+// ponytail: tag-stripping regex, not a DOM parse; enough to tell an <img> wrapper from prose.
+const htmlText = (html: string) =>
+	html
+		.replace(/<(style|script)\b[\s\S]*?<\/\1>/gi, '')
+		.replace(/<[^>]*>/g, '')
+		.replace(/&nbsp;|&#160;/g, ' ')
+		.trim();
+
+function isTextPaste(data: DataTransfer, images: File[]): boolean {
+	const html = data.getData('text/html');
+	if (htmlText(html) !== '') return true;
+	const text = data.getData('text/plain').trim();
+	if (text === '' || html !== '') return false;
+	const names = new Set(images.map((file) => file.name));
+	return !text.split(/\r?\n/).every((line) => names.has(line.trim()));
 }
 
 export function altFromName(name: string): string {
