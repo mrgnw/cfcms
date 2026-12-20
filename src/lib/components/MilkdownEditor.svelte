@@ -7,6 +7,7 @@
 	import { focusOnBlankTap } from '#lib/blank-tap.js';
 	import { languages, theme } from '#lib/code/twinkleplop.js';
 	import { fenceMeta } from '#lib/code/fence-meta.js';
+	import { imageFiles, insertImages, type ImageStatus } from '#lib/image-upload.js';
 	import '$blog/styles/code-theme.css';
 	import '@fontsource/ibm-plex-mono/400.css';
 	import '@fontsource/ibm-plex-mono/500.css';
@@ -19,9 +20,10 @@
 	type Props = {
 		value: string;
 		onChange?: (markdown: string) => void;
+		onImageStatus?: (status: ImageStatus) => void;
 	};
 
-	let { value, onChange }: Props = $props();
+	let { value, onChange, onImageStatus }: Props = $props();
 
 	let host: HTMLDivElement;
 	let crepe: Crepe | null = null;
@@ -98,6 +100,32 @@
 		view.focus();
 	}
 
+	function addImages(files: File[]) {
+		void insertImages(files, (md) => insertMarkdown(md), (status) => onImageStatus?.(status));
+	}
+
+	function onImagePaste(e: ClipboardEvent) {
+		const files = imageFiles(e.clipboardData, 'paste');
+		if (files.length === 0) return;
+		e.preventDefault();
+		e.stopPropagation();
+		addImages(files);
+	}
+
+	function onImageDrop(e: DragEvent) {
+		const files = imageFiles(e.dataTransfer, 'drop');
+		if (files.length === 0 || !view) return;
+		e.preventDefault();
+		e.stopPropagation();
+		const at = view.posAtCoords({ left: e.clientX, top: e.clientY });
+		if (at) {
+			const resolved = view.state.doc.resolve(at.pos);
+			const blockEnd = resolved.parent.isTextblock ? resolved.end() : at.pos;
+			view.dispatch(view.state.tr.setSelection(Selection.near(view.state.doc.resolve(blockEnd))));
+		}
+		addImages(files);
+	}
+
 	onDestroy(() => {
 		crepe?.destroy();
 	});
@@ -121,6 +149,8 @@
 	aria-label="Post body editor"
 	ondragover={onDragOver}
 	ondrop={onDrop}
+	onpastecapture={onImagePaste}
+	ondropcapture={onImageDrop}
 ></div>
 
 <style>

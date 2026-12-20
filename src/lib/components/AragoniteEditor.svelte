@@ -4,6 +4,7 @@
 	import { Editor } from '@voithos-labs/aragonite/svelte';
 	import { focusOnBlankTap } from '#lib/blank-tap.js';
 	import { plugins } from '#lib/aragonite/plugins.js';
+	import { imageFiles, insertImages, type ImageStatus } from '#lib/image-upload.js';
 	import '@fontsource/ibm-plex-mono/400.css';
 	import '@fontsource/ibm-plex-mono/500.css';
 	import '@voithos-labs/aragonite/styles/editor-theme.css';
@@ -12,9 +13,10 @@
 		value: string;
 		mode: PresentationMode;
 		onChange?: (markdown: string) => void;
+		onImageStatus?: (status: ImageStatus) => void;
 	};
 
-	let { value, mode, onChange }: Props = $props();
+	let { value, mode, onChange, onImageStatus }: Props = $props();
 
 	// A new object on every load, so a write of the same text still reaches the editor
 	// (Aragonite consumer guide, "Loading another document").
@@ -61,7 +63,27 @@
 		if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
 	}
 
+	function addImages(files: File[]) {
+		void insertImages(files, (md) => insertMarkdown(md), (status) => onImageStatus?.(status));
+	}
+
+	function onPaste(e: ClipboardEvent) {
+		const files = imageFiles(e.clipboardData, 'paste');
+		if (files.length === 0) return;
+		e.preventDefault();
+		e.stopPropagation();
+		addImages(files);
+	}
+
 	function onDrop(e: DragEvent) {
+		const files = imageFiles(e.dataTransfer, 'drop');
+		if (files.length > 0 && editor) {
+			e.preventDefault();
+			e.stopPropagation();
+			editor.placeCaretAtPoint(e.clientX, e.clientY);
+			addImages(files);
+			return;
+		}
 		const md = e.dataTransfer?.getData('application/x-ref-md');
 		if (!md || !editor) return;
 		e.preventDefault();
@@ -78,6 +100,7 @@
 	aria-label="Post body editor"
 	ondragovercapture={onDragOver}
 	ondropcapture={onDrop}
+	onpastecapture={onPaste}
 	{@attach focusOnBlankTap((x, y) => editor?.placeCaretAtPoint(x, y))}
 >
 	<div class="aragonite-host">
