@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount, untrack } from 'svelte';
+	import { onDestroy, onMount, untrack } from 'svelte';
 	import type { EditorInstance, PresentationMode } from '@voithos-labs/aragonite';
 	import { Editor } from '@voithos-labs/aragonite/svelte';
 	import { focusOnBlankTap } from '#lib/blank-tap.js';
@@ -46,8 +46,12 @@
 	export async function insertMarkdown(markdown: string, inline = false) {
 		if (!editor) return;
 		const landed = await editor.insertMarkdown(markdown, { placement: inline ? 'caret' : 'below' });
-		if (landed) return;
 		// No caret in the editor: append, as there is nowhere better to put it.
+		if (!landed) appendMarkdown(markdown);
+	}
+
+	function appendMarkdown(markdown: string) {
+		if (!editor) return;
 		const current = editor.getSource().replace(/\s+$/, '');
 		const next = current ? `${current}\n\n${markdown}\n` : `${markdown}\n`;
 		doc = { text: next };
@@ -63,8 +67,32 @@
 		if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
 	}
 
+	let destroyed = false;
+	let uploading = false;
+
+	onDestroy(() => {
+		destroyed = true;
+		if (uploading) onImageStatus?.({ text: '', error: false });
+	});
+
 	function addImages(files: File[]) {
-		void insertImages(files, (md) => insertMarkdown(md), (status) => onImageStatus?.(status));
+		const ed = editor;
+		if (!ed) return;
+		let anchor = { source: ed.getSource(), selection: ed.getSelection() };
+		const insertAtAnchor = async (md: string) => {
+			if (destroyed) return false;
+			const { selection, source } = anchor;
+			const placed = selection !== null && ed.getSource() === source && (await ed.setSelection(selection));
+			if (destroyed) return false;
+			if (placed) await insertMarkdown(md);
+			else appendMarkdown(md);
+			anchor = { source: ed.getSource(), selection: ed.getSelection() };
+			return true;
+		};
+		uploading = true;
+		void insertImages(files, insertAtAnchor, (status) => {
+			if (!destroyed) onImageStatus?.(status);
+		}).finally(() => (uploading = false));
 	}
 
 	function onPaste(e: ClipboardEvent) {

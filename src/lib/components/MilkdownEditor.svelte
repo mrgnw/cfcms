@@ -102,16 +102,33 @@
 		view.focus();
 	}
 
-	function addImages(files: File[]) {
-		void insertImages(files, (md) => insertMarkdown(md), (status) => onImageStatus?.(status));
+	let destroyed = false;
+	let uploading = false;
+
+	function addImages(files: File[], pos: number) {
+		if (!view) return;
+		let anchor = { doc: view.state.doc, pos };
+		const insertAtAnchor = (md: string) => {
+			if (destroyed || !view) return false;
+			const { doc } = view.state;
+			const target = doc === anchor.doc ? Selection.near(doc.resolve(anchor.pos)) : Selection.atEnd(doc);
+			view.dispatch(view.state.tr.setSelection(target));
+			insertMarkdown(md);
+			anchor = { doc: view.state.doc, pos: view.state.selection.to };
+			return true;
+		};
+		uploading = true;
+		void insertImages(files, insertAtAnchor, (status) => {
+			if (!destroyed) onImageStatus?.(status);
+		}).finally(() => (uploading = false));
 	}
 
 	function onImagePaste(e: ClipboardEvent) {
 		const files = imageFiles(e.clipboardData, 'paste');
-		if (files.length === 0) return;
+		if (files.length === 0 || !view) return;
 		e.preventDefault();
 		e.stopPropagation();
-		addImages(files);
+		addImages(files, view.state.selection.to);
 	}
 
 	function onImageDrop(e: DragEvent) {
@@ -120,15 +137,14 @@
 		e.preventDefault();
 		e.stopPropagation();
 		const at = view.posAtCoords({ left: e.clientX, top: e.clientY });
-		if (at) {
-			const resolved = view.state.doc.resolve(at.pos);
-			const blockEnd = resolved.parent.isTextblock ? resolved.end() : at.pos;
-			view.dispatch(view.state.tr.setSelection(Selection.near(view.state.doc.resolve(blockEnd))));
-		}
-		addImages(files);
+		if (!at) return addImages(files, view.state.selection.to);
+		const resolved = view.state.doc.resolve(at.pos);
+		addImages(files, resolved.parent.isTextblock ? resolved.end() : at.pos);
 	}
 
 	onDestroy(() => {
+		destroyed = true;
+		if (uploading) onImageStatus?.({ text: '', error: false });
 		crepe?.destroy();
 	});
 

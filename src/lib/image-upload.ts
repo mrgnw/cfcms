@@ -55,7 +55,7 @@ let errorShown = false;
 
 export async function insertImages(
 	files: File[],
-	insert: (markdown: string) => void | Promise<void>,
+	insert: (markdown: string) => boolean | Promise<boolean>,
 	report: (status: ImageStatus) => void,
 	fetchFn: typeof fetch = fetch
 ): Promise<void> {
@@ -80,7 +80,7 @@ export async function insertImages(
 			} catch (e) {
 				return fail(`Image upload failed: ${(e as Error).message}`);
 			}
-			await insert(`![${altFromName(file.name)}](${url})`);
+			if (!(await insert(`![${altFromName(file.name)}](${url})`))) return;
 		}
 		progress('');
 	} finally {

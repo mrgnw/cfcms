@@ -48,7 +48,7 @@ await assert.rejects(
 async function run(files: File[], fetchFn: typeof fetch) {
 	const inserted: string[] = [];
 	const statuses: ImageStatus[] = [];
-	await insertImages(files, (md) => void inserted.push(md), (s) => void statuses.push(s), fetchFn);
+	await insertImages(files, (md) => inserted.push(md) > 0, (s) => void statuses.push(s), fetchFn);
 	return { inserted, statuses };
 }
 
@@ -77,7 +77,7 @@ const held = (async () => {
 }) as unknown as typeof fetch;
 const firstStatuses: ImageStatus[] = [];
 const firstInserted: string[] = [];
-const first = insertImages([png], (md) => void firstInserted.push(md), (st) => void firstStatuses.push(st), held);
+const first = insertImages([png], (md) => firstInserted.push(md) > 0, (st) => void firstStatuses.push(st), held);
 r = await run([png], ok);
 assert.deepEqual(r.inserted, []);
 assert.deepEqual(r.statuses, [{ text: 'Wait for the current image upload to finish', error: true }]);
@@ -88,3 +88,7 @@ assert.deepEqual(firstStatuses, [{ text: 'Uploading image 1 of 1…', error: fal
 
 r = await run([png], ok);
 assert.deepEqual(r.statuses.at(-1), { text: '', error: false });
+
+const goneStatuses: ImageStatus[] = [];
+await insertImages([png, png], () => false, (st) => void goneStatuses.push(st), ok);
+assert.deepEqual(goneStatuses, [{ text: 'Uploading image 1 of 2…', error: false }]);
