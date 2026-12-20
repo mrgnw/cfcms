@@ -58,7 +58,7 @@
 		Array.from(e.dataTransfer?.types ?? []).includes('application/x-ref-md');
 
 	function onDragOver(e: DragEvent) {
-		if (!acceptsDrag(e)) return;
+		if (!acceptsDrag(e) && !Array.from(e.dataTransfer?.types ?? []).includes('Files')) return;
 		e.preventDefault();
 		if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
 	}
