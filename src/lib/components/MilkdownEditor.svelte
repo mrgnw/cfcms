@@ -39,7 +39,9 @@
 					mode: 'doc'
 				},
 				[CrepeFeature.CodeMirror]: { theme }
-			}
+			},
+			// Crepe's image block writes its resize ratio into the alt text (`![1.00](src)`).
+			features: { [CrepeFeature.ImageBlock]: false }
 		});
 		// README.md "Code blocks": why One Dark is replaced via theme and languages are set here
 		crepe.editor.config((ctx) => ctx.update(codeBlockConfig.key, (config) => ({ ...config, languages })));
