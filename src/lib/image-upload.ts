@@ -51,6 +51,7 @@ export async function uploadImage(file: File, fetchFn: typeof fetch = fetch): Pr
 
 // ponytail: one upload batch at a time across editors; a queue if overlapping drops become common.
 let busy = false;
+let errorShown = false;
 
 export async function insertImages(
 	files: File[],
@@ -58,24 +59,30 @@ export async function insertImages(
 	report: (status: ImageStatus) => void,
 	fetchFn: typeof fetch = fetch
 ): Promise<void> {
+	const fail = (text: string) => {
+		errorShown = true;
+		report({ text, error: true });
+	};
+	const progress = (text: string) => {
+		if (!errorShown) report({ text, error: false });
+	};
 	if (files.length === 0) return;
-	if (busy) return report({ text: 'Wait for the current image upload to finish', error: true });
-	if (files.length > MAX_IMAGES_PER_DROP) {
-		return report({ text: `Add at most ${MAX_IMAGES_PER_DROP} images at once`, error: true });
-	}
+	if (busy) return fail('Wait for the current image upload to finish');
+	if (files.length > MAX_IMAGES_PER_DROP) return fail(`Add at most ${MAX_IMAGES_PER_DROP} images at once`);
 	busy = true;
+	errorShown = false;
 	try {
 		for (const [i, file] of files.entries()) {
-			report({ text: `Uploading image ${i + 1} of ${files.length}…`, error: false });
+			progress(`Uploading image ${i + 1} of ${files.length}…`);
 			let url: string;
 			try {
 				url = await uploadImage(file, fetchFn);
 			} catch (e) {
-				return report({ text: `Image upload failed: ${(e as Error).message}`, error: true });
+				return fail(`Image upload failed: ${(e as Error).message}`);
 			}
 			await insert(`![${altFromName(file.name)}](${url})`);
 		}
-		report({ text: '', error: false });
+		progress('');
 	} finally {
 		busy = false;
 	}

@@ -69,3 +69,22 @@ assert.equal(r.statuses[0].error, true);
 
 r = await run([], ok);
 assert.deepEqual(r.statuses, []);
+
+let release = () => {};
+const held = (async () => {
+	await new Promise<void>((resolve) => (release = resolve));
+	return new Response(JSON.stringify({ url }));
+}) as unknown as typeof fetch;
+const firstStatuses: ImageStatus[] = [];
+const firstInserted: string[] = [];
+const first = insertImages([png], (md) => void firstInserted.push(md), (st) => void firstStatuses.push(st), held);
+r = await run([png], ok);
+assert.deepEqual(r.inserted, []);
+assert.deepEqual(r.statuses, [{ text: 'Wait for the current image upload to finish', error: true }]);
+release();
+await first;
+assert.deepEqual(firstInserted, [`![my cat photo](${url})`]);
+assert.deepEqual(firstStatuses, [{ text: 'Uploading image 1 of 1…', error: false }]);
+
+r = await run([png], ok);
+assert.deepEqual(r.statuses.at(-1), { text: '', error: false });
