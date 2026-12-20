@@ -104,7 +104,7 @@ test('enforces file and request limits, including streams with no content length
 	const response = await post(streamed);
 	assert.equal(response.status, 413);
 	assert.deepEqual(await response.json(), { error: 'Image exceeds the 10 MB limit' });
-	assert.equal(cancelled, true);
+	assert.equal(cancelled, false);
 	assert.ok(chunks < 30);
 	assert.equal(existsSync(imageDirectory), false);
 });

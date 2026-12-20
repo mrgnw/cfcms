@@ -10,13 +10,14 @@ class ImageUploadTooLarge extends Error {}
 
 const readImageForm = (body: ReadableStream<Uint8Array>, contentType: string) => {
 	let bytes = 0;
+	// The Node adapter destroys the socket on cancellation and drains unread bytes after responding.
 	const limited = body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
 		transform(chunk, controller) {
 			bytes += chunk.byteLength;
 			if (bytes > maxBodyBytes) throw new ImageUploadTooLarge();
 			controller.enqueue(chunk);
 		}
-	}));
+	}), { preventCancel: true });
 	return new Response(limited, { headers: { 'Content-Type': contentType } }).formData();
 };
 
