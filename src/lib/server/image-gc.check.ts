@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,8 +18,10 @@ process.env.BLOG_CONTENT_BASE_DIR = blog;
 process.env.BLOG_CMS_DB = join(root, 'cms.db');
 
 const { appendRevision, upsertVersion, updatePublishedHash } = await import('./db.ts');
-const { deleteUnreferencedImages, findUnreferencedImages, databaseSource, referencedNames, selectUnreferenced, MAX_DELETE } =
-	await import('./image-gc.ts');
+const {
+	deleteUnreferencedImages, findUnreferencedImages, databaseSource, fileTexts, referencedNames, selectUnreferenced,
+	MAX_DELETE, MAX_SCAN_FILE_BYTES
+} = await import('./image-gc.ts');
 const { listImageRows, storeImage } = await import('./image-store.ts');
 const { outputKey, planOutputs, RECIPE_VERSION } = await import('./image-recipe.ts');
 const { createMemoryObjectStore } = await import('./object-store.ts');
@@ -96,6 +98,53 @@ test('a name kept by a revision, a version, a published revision or a file is no
 	const source: GcSource = { ...databaseSource, images: () => images };
 	const listed = await findUnreferencedImages(now, source);
 	assert.deepEqual(listed.map((image) => image.name), [nameOf(6)]);
+});
+
+test('a reference in any text file, or a manifest key, keeps the image', async () => {
+	writeFileSync(join(blog, 'content/notes.txt'), `scratch ${reference(11)}\n`);
+	mkdirSync(join(blog, 'content/nested/deeper'), { recursive: true });
+	writeFileSync(join(blog, 'content/nested/deeper/page.html'), `<img src="/img/${nameOf(12)}">`);
+	writeFileSync(join(blog, 'src/posts/data.json'), JSON.stringify({ hero: `/img/${nameOf(13)}` }));
+	writeFileSync(join(blog, 'src/posts/images.json'), JSON.stringify({ [nameOf(14)]: { width: 1 } }));
+	const source: GcSource = {
+		...databaseSource,
+		images: () => [11, 12, 13, 14, 15].map((seed) => row(seed, 100 * DAY))
+	};
+	assert.deepEqual((await findUnreferencedImages(now, source)).map((image) => image.name), [nameOf(15)]);
+});
+
+test('a malformed manifest fails the scan with a reason', async () => {
+	writeFileSync(join(blog, 'src/posts/images.json'), '{ broken');
+	await assert.rejects(findUnreferencedImages(now, databaseSource), /images\.json is not valid JSON/);
+	writeFileSync(join(blog, 'src/posts/images.json'), '{}\n');
+});
+
+test('files over the size limit are skipped and symlinks are not followed', async () => {
+	const scanned = join(root, 'scan');
+	mkdirSync(scanned, { recursive: true });
+	writeFileSync(join(scanned, 'small.txt'), 'small');
+	writeFileSync(join(scanned, 'big.txt'), Buffer.alloc(MAX_SCAN_FILE_BYTES + 1, 97));
+	writeFileSync(join(root, 'outside.txt'), reference(21));
+	symlinkSync(join(root, 'outside.txt'), join(scanned, 'link.txt'));
+	mkdirSync(join(root, 'outside-dir'), { recursive: true });
+	writeFileSync(join(root, 'outside-dir/inner.txt'), reference(22));
+	symlinkSync(join(root, 'outside-dir'), join(scanned, 'linked-dir'));
+
+	const texts: string[] = [];
+	for await (const text of fileTexts(scanned, 10)) texts.push(text);
+	assert.deepEqual(texts, ['small']);
+});
+
+test('more files than the cap fails the scan with a reason', async () => {
+	const crowded = join(root, 'crowded');
+	mkdirSync(crowded, { recursive: true });
+	for (const index of [1, 2, 3]) writeFileSync(join(crowded, `f${index}.txt`), 'x');
+	await assert.rejects(async () => {
+		for await (const text of fileTexts(crowded, 2)) assert.ok(text);
+	}, /More than 2 files to search/);
+	const texts: string[] = [];
+	for await (const text of fileTexts(crowded, 3)) texts.push(text);
+	assert.equal(texts.length, 3);
 });
 
 test('texts are read across page boundaries', async () => {

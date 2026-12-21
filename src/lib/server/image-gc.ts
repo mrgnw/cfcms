@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readdir, readFile } from 'node:fs/promises';
+import { lstat, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pageStoredTexts } from './db';
 import { RECIPE_VERSION } from './image-recipe';
@@ -13,7 +13,9 @@ export const MAX_DELETE = 2_000;
 const PAGE_SIZE = 500;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const NAME_TOKEN = /\/img\/([0-9a-f]{16}\.[a-z0-9]+)(?![A-Za-z0-9_-])/g;
-const TEXT_FILE = /\.(md|svx)$/;
+export const MAX_SCAN_FILES = 50_000;
+export const MAX_SCAN_FILE_BYTES = 5 * 1024 * 1024;
+const MANIFEST_NAME = 'images.json';
 
 export class ImageGcError extends Error {
 	constructor(message: string) {
@@ -74,29 +76,54 @@ async function* storedTexts(): AsyncGenerator<string> {
 	}
 }
 
-async function* fileTexts(directory: string): AsyncGenerator<string> {
-	let entries: string[];
+export async function* fileTexts(directory: string, maxFiles: number): AsyncGenerator<string> {
+	let entries;
 	try {
-		entries = await readdir(directory, { recursive: true });
+		entries = await readdir(directory, { recursive: true, withFileTypes: true });
 	} catch (caught) {
 		if ((caught as NodeJS.ErrnoException).code === 'ENOENT') return;
 		throw caught;
 	}
-	for (const entry of entries.filter((name) => TEXT_FILE.test(name))) {
+	const files = entries.filter((entry) => entry.isFile());
+	if (files.length > maxFiles) {
+		throw new ImageGcError(`More than ${maxFiles} files to search in ${directory}, so no image can be proven unused`);
+	}
+	for (const file of files) {
+		const path = join(file.parentPath, file.name);
 		try {
-			yield await readFile(join(directory, entry), 'utf8');
+			if ((await lstat(path)).size > MAX_SCAN_FILE_BYTES) continue;
+			yield await readFile(path, 'utf8');
 		} catch (caught) {
-			if ((caught as NodeJS.ErrnoException).code !== 'ENOENT' && (caught as NodeJS.ErrnoException).code !== 'EISDIR') {
-				throw caught;
-			}
+			if ((caught as NodeJS.ErrnoException).code !== 'ENOENT') throw caught;
 		}
 	}
 }
 
+async function* manifestTexts(): AsyncGenerator<string> {
+	let raw: string;
+	try {
+		raw = await readFile(join(svxDirectory, MANIFEST_NAME), 'utf8');
+	} catch (caught) {
+		if ((caught as NodeJS.ErrnoException).code === 'ENOENT') return;
+		throw caught;
+	}
+	let manifest: unknown;
+	try {
+		manifest = JSON.parse(raw);
+	} catch {
+		throw new ImageGcError(`${MANIFEST_NAME} is not valid JSON, so no image can be proven unused`);
+	}
+	if (typeof manifest !== 'object' || manifest === null || Array.isArray(manifest)) {
+		throw new ImageGcError(`${MANIFEST_NAME} is not an object, so no image can be proven unused`);
+	}
+	for (const name of Object.keys(manifest)) yield `/img/${name}`;
+}
+
 async function* everyText(): AsyncGenerator<string> {
 	yield* storedTexts();
-	yield* fileTexts(contentDirectory);
-	yield* fileTexts(svxDirectory);
+	yield* fileTexts(contentDirectory, MAX_SCAN_FILES);
+	yield* fileTexts(svxDirectory, MAX_SCAN_FILES);
+	yield* manifestTexts();
 }
 
 export const databaseSource: GcSource = {
