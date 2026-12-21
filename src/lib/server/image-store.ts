@@ -52,8 +52,8 @@ const db = () => {
 type Row = Record<string, unknown>;
 
 const findName = (sha256: string) => {
-	const row = db().prepare('SELECT name FROM images WHERE upload_sha256 = ? OR name LIKE ?')
-		.get(sha256, `${sha256.slice(0, 16)}.%`) as Row | undefined;
+	const row = db().prepare('SELECT name FROM images WHERE upload_sha256 = ?')
+		.get(sha256) as Row | undefined;
 	return row ? String(row.name) : null;
 };
 
@@ -64,12 +64,20 @@ const insertMaster = (
 	const conn = db();
 	conn.exec('BEGIN IMMEDIATE');
 	try {
+		const existing = findName(sha256);
+		if (existing) {
+			conn.exec('COMMIT');
+			return existing;
+		}
+		const collision = conn.prepare('SELECT 1 FROM images WHERE name LIKE ?')
+			.get(`${sha256.slice(0, 16)}.%`);
+		if (collision) throw new ImageRejected(409, 'Image name conflicts with an existing upload');
 		const total = conn.prepare('SELECT COALESCE(SUM(bytes), 0) AS total FROM images').get() as { total: number };
 		if (total.total + master.data.length > maxMasterBytes) {
 			throw new ImageRejected(507, 'Image store is full (8 GiB of masters)');
 		}
 		const name = `${sha256.slice(0, 16)}.${master.format}`;
-		conn.prepare(`INSERT OR IGNORE INTO images
+		conn.prepare(`INSERT INTO images
 			(name, upload_sha256, upload_format, upload_bytes, format, bytes, width, height, frames, has_alpha,
 				created_at, data)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(

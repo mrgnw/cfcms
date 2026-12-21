@@ -222,3 +222,22 @@ test('allows only exact image names and misses unknown ones', async () => {
 	}
 	assert.equal((await get(imageName)).status, 404);
 });
+
+test('rejects a hash prefix collision instead of returning another image', async () => {
+	const data = await solid(13, 17).png().toBuffer();
+	const prefix = hash16(data);
+	const connection = new DatabaseSync(imageDatabase);
+	connection.prepare(`INSERT INTO images
+		(name, upload_sha256, upload_format, upload_bytes, format, bytes, width, height, frames, has_alpha, created_at, data)
+		VALUES (?, ?, 'png', 1, 'png', 1, 1, 1, 1, 0, '2026-01-01', x'00')`)
+		.run(`${prefix}.png`, `${prefix}${'0'.repeat(48)}`);
+	const before = rows().length;
+	try {
+		const response = await upload(imageForm(data));
+		assert.equal(response.status, 409);
+		assert.equal(rows().length, before);
+	} finally {
+		connection.prepare('DELETE FROM images WHERE name = ?').run(`${prefix}.png`);
+		connection.close();
+	}
+});
