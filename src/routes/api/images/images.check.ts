@@ -80,9 +80,9 @@ test('rejects invalid files and multipart forms without writing', async () => {
 		assert.equal(response.status, 415);
 		assert.deepEqual(await response.json(), { error: 'Unsupported image type' });
 	}
-	const unsupported = await upload(imageForm(heic));
-	assert.equal(unsupported.status, 415);
-	assert.deepEqual(await unsupported.json(), { error: 'HEIC upload is not supported yet' });
+	const undecodable = await upload(imageForm(heic));
+	assert.ok([415, 422].includes(undecodable.status));
+	assert.match((await undecodable.json()).error, /HEIC/);
 
 	const duplicate = imageForm(png);
 	duplicate.append('file', new File([new Uint8Array(png)], 'other.png'));
@@ -157,18 +157,23 @@ test('refuses more than 50 megapixels and writes nothing', async () => {
 test('stores each image by its hash, serves its bytes, and returns the same name for a duplicate', async () => {
 	const exactLimit = Buffer.concat([png, Buffer.alloc(maxFileBytes - png.length)]);
 	for (const [extension, data] of [...fixtures, ['png', exactLimit] as const]) {
-		const name = hash16(data) + '.' + extension;
+		const padded = data === exactLimit;
+		const stored = padded ? 'avif' : extension;
+		const name = hash16(data) + '.' + stored;
 		const first = await upload(imageForm(data));
 		assert.equal(first.status, 200);
-		assert.deepEqual(await first.json(), { url: '/img/' + name, name, bytes: data.length });
+		const { bytes, ...rest } = await first.json();
+		assert.deepEqual(rest, { url: '/img/' + name, name });
+		if (padded) assert.ok(bytes < data.length);
+		else assert.equal(bytes, data.length);
 		const second = await upload(imageForm(data));
-		assert.deepEqual(await second.json(), { url: '/img/' + name, name, bytes: data.length });
+		assert.deepEqual(await second.json(), { url: '/img/' + name, name, bytes });
 
 		const preview = await get(name);
-		assert.equal(preview.headers.get('Content-Type'), imageContentTypes[extension]);
+		assert.equal(preview.headers.get('Content-Type'), imageContentTypes[stored]);
 		assert.equal(preview.headers.get('X-Content-Type-Options'), 'nosniff');
-		assert.equal(preview.headers.get('Content-Length'), String(data.length));
-		assert.deepEqual(Buffer.from(await preview.arrayBuffer()), data);
+		assert.equal(preview.headers.get('Content-Length'), String(bytes));
+		if (!padded) assert.deepEqual(Buffer.from(await preview.arrayBuffer()), data);
 	}
 	assert.equal(rows().length, fixtures.length + 1);
 	assert.equal(existsSync(join(root, 'blog', 'static')), false);

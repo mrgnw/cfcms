@@ -1,5 +1,5 @@
 import { json } from '@sveltejs/kit';
-import { storeImage } from '#lib/server/image-store.js';
+import { imageBytes, storeImage } from '#lib/server/image-store.js';
 import { ImageRejected, detectImageExtension } from '#lib/server/images.js';
 import type { RequestHandler } from './$types';
 
@@ -50,12 +50,11 @@ export const POST: RequestHandler = async ({ request }) => {
 
 	const data = Buffer.from(await file.arrayBuffer());
 	const extension = detectImageExtension(data);
-	if (extension === 'heic') return uploadError(415, 'HEIC upload is not supported yet');
 	if (!extension) return uploadError(415, 'Unsupported image type');
 
 	try {
 		const name = await storeImage(data, extension);
-		return json({ url: `/img/${name}`, name, bytes: data.length });
+		return json({ url: `/img/${name}`, name, bytes: imageBytes(name) });
 	} catch (caught) {
 		if (caught instanceof ImageRejected) return uploadError(caught.status, caught.message);
 		console.error('Image upload failed', caught);
