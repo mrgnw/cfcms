@@ -57,6 +57,7 @@ test('an object store error stops the run, is returned, and does not throw', asy
 	let puts = 0;
 	const result = await backupMasters({
 		list: (prefix) => memory.list(prefix),
+		delete: (key) => memory.delete(key),
 		putIfAbsent: async (key, bytes, type) => {
 			if (++puts === 3) throw new Error('put exploded');
 			return memory.putIfAbsent(key, bytes, type);
@@ -69,6 +70,7 @@ test('an object store error stops the run, is returned, and does not throw', asy
 		list: async () => {
 			throw new Error('list exploded');
 		},
+		delete: memory.delete,
 		putIfAbsent: memory.putIfAbsent
 	});
 	assert.deepEqual(listFails, { copied: 0, pending: names.size, error: 'list exploded' });

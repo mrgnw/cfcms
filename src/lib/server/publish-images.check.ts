@@ -57,7 +57,8 @@ const target = (failOnPut = 0): ImageTarget => {
 				if (calls === failOnPut) throw new Error('put exploded');
 				putLog.push(key);
 				return memory.putIfAbsent(key, bytes, type);
-			}
+			},
+			delete: (key) => memory.delete(key)
 		}
 	};
 };

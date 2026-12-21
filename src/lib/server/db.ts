@@ -9,6 +9,7 @@ import {
 } from '#lib/types.js';
 import { hashPostContent } from '#lib/post-text.js';
 import { randomUUID } from 'node:crypto';
+import assert from 'node:assert/strict';
 
 // Lazy init: opening at module load would run during `vite build` with
 // build-time cwd/env and poison the db with a wrong-path legacy import.
@@ -717,6 +718,17 @@ export const listMetaKeys = (prefix: string): string[] =>
 
 export const vacuumInto = (targetPath: string) => {
 	db().exec(`VACUUM INTO '${targetPath.replaceAll("'", "''")}'`);
+};
+
+export type StoredTextPage = { texts: string[]; last: number };
+
+export const pageStoredTexts = (table: 'revisions' | 'versions', after: number, limit: number): StoredTextPage => {
+	assert.ok(table === 'revisions' || table === 'versions');
+	assert.ok(limit > 0);
+	const rows = db()
+		.prepare(`SELECT rowid AS id, frontmatter, body FROM ${table} WHERE rowid > ? ORDER BY rowid LIMIT ?`)
+		.all(after, limit) as { id: number; frontmatter: string; body: string }[];
+	return { texts: rows.map((row) => `${row.frontmatter}\n${row.body}`), last: rows.at(-1)?.id ?? after };
 };
 
 export const getRevision = (path: string, rev: number): { hash: string; frontmatter: string; body: string } | null => {
