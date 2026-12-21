@@ -157,6 +157,25 @@ test('R2 putIfAbsent sends the immutable headers and maps 200 to created, 412 to
 	);
 });
 
+test('R2 get returns the bytes, null on 404, and throws on 403', async () => {
+	await withFakeS3(
+		(request, response) => {
+			assert.equal(request.method, 'GET');
+			if (request.url === '/masters/masters/a.png') response.end(Buffer.from([4, 5, 6]));
+			else {
+				response.statusCode = request.url === '/masters/masters/gone.png' ? 404 : 403;
+				response.end(errorXml('Nope'));
+			}
+		},
+		async (config) => {
+			const store = createR2ObjectStore(config, config.mastersBucket, FAST);
+			assert.deepEqual([...(await store.get('masters/a.png'))!], [4, 5, 6]);
+			assert.equal(await store.get('masters/gone.png'), null);
+			await assert.rejects(store.get('masters/denied.png'), /HTTP 403/);
+		}
+	);
+});
+
 test('R2 retries 503 then succeeds', async () => {
 	let calls = 0;
 	await withFakeS3(

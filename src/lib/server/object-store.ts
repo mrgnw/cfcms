@@ -13,6 +13,10 @@ export interface ObjectStore {
 	putIfAbsent(key: string, bytes: Uint8Array, contentType: string): Promise<'created' | 'exists'>;
 }
 
+export interface ReadableObjectStore extends ObjectStore {
+	get(key: string): Promise<Uint8Array | null>;
+}
+
 export type ObjectStoreConfig = {
 	accountId: string;
 	accessKeyId: string;
@@ -85,7 +89,7 @@ export function loadObjectStoreConfig(source: EnvSource = privateEnv): ObjectSto
 	};
 }
 
-export function createMemoryObjectStore(): ObjectStore & {
+export function createMemoryObjectStore(): ReadableObjectStore & {
 	objects: Map<string, { bytes: Uint8Array; contentType: string }>;
 } {
 	const objects = new Map<string, { bytes: Uint8Array; contentType: string }>();
@@ -93,6 +97,9 @@ export function createMemoryObjectStore(): ObjectStore & {
 		objects,
 		async list(prefix) {
 			return new Set([...objects.keys()].filter((key) => key.startsWith(prefix)));
+		},
+		async get(key) {
+			return objects.get(key)?.bytes.slice() ?? null;
 		},
 		async putIfAbsent(key, bytes, contentType) {
 			if (objects.has(key)) return 'exists';
@@ -106,7 +113,7 @@ export function createR2ObjectStore(
 	config: ObjectStoreConfig,
 	bucket: string,
 	limits: ObjectStoreLimits = DEFAULT_LIMITS
-): ObjectStore {
+): ReadableObjectStore {
 	const client = new AwsClient({
 		accessKeyId: config.accessKeyId,
 		secretAccessKey: config.secretAccessKey,
@@ -197,7 +204,18 @@ export function createR2ObjectStore(
 		return 'created';
 	}
 
+	async function read(key: string): Promise<Uint8Array | null> {
+		const url = `${bucketUrl}/${key.split('/').map(encodeURIComponent).join('/')}`;
+		const response = await attempt(url, { method: 'GET' }, `get ${bucket}/${key}`);
+		if (response.status === 404) return null;
+		if (!response.ok) {
+			throw new ObjectStoreError(`get ${bucket}/${key} failed: HTTP ${response.status}${errorCode(await response.text())}`);
+		}
+		return new Uint8Array(await response.arrayBuffer());
+	}
+
 	return {
+		get: (key) => serial(() => read(key)),
 		list: (prefix) => serial(() => listAll(prefix)),
 		putIfAbsent: (key, bytes, contentType) => serial(() => put(key, bytes, contentType))
 	};
