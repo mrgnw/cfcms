@@ -249,6 +249,10 @@ function errorCode(body: string): string {
 
 function decodeXml(text: string): string {
 	return text
+		.replace(/&#(x[0-9a-fA-F]+|[0-9]+);/g, (entity, value: string) => {
+			const code = value[0] === 'x' ? Number.parseInt(value.slice(1), 16) : Number.parseInt(value, 10);
+			return code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : entity;
+		})
 		.replace(/&lt;/g, '<')
 		.replace(/&gt;/g, '>')
 		.replace(/&quot;/g, '"')

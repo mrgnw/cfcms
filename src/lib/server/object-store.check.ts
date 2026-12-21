@@ -89,7 +89,7 @@ test('config loads only when every variable is set', () => {
 
 test('R2 list follows continuation tokens and decodes keys', async () => {
 	const pages: Record<string, string> = {
-		'': listingXml(['r1/a/560.avif', 'r1/a&amp;b/560.avif'], 'tok one'),
+		'': listingXml(['r1/a/560.avif', 'r1/a&amp;b/560.avif', 'r1/&#65;&#x42;'], 'tok one'),
 		'tok one': listingXml(['r1/b/560.avif'], null)
 	};
 	await withFakeS3(
@@ -103,7 +103,7 @@ test('R2 list follows continuation tokens and decodes keys', async () => {
 		},
 		async (config, requests) => {
 			const keys = await createR2ObjectStore(config, config.imageBucket, FAST).list('r1/');
-			assert.deepEqual(keys, new Set(['r1/a/560.avif', 'r1/a&b/560.avif', 'r1/b/560.avif']));
+			assert.deepEqual(keys, new Set(['r1/a/560.avif', 'r1/a&b/560.avif', 'r1/AB', 'r1/b/560.avif']));
 			assert.equal(requests.length, 2);
 		}
 	);
