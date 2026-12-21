@@ -72,6 +72,7 @@
 		"@voithos-labs/aragonite-footnotes": "0.11.5",
 		"@voithos-labs/aragonite-mermaid": "0.11.5",
 		"@voithos-labs/aragonite-slash-commands": "0.11.5",
+		"aws4fetch": "1.0.20",
 		"mdast-util-from-markdown": "2.0.3",
 		"pele": "^1.6.0",
 		"runed": "^0.37.1",
