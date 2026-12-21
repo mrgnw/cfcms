@@ -25,9 +25,13 @@ export class ImageGcError extends Error {
 	}
 }
 
+export const STORAGE_NOT_SET_UP = "Image storage is not set up, so unused images can't be cleaned up yet.";
+
 export type UnusedImage = { name: string; bytes: number; createdAt: string; ageDays: number };
 
 export type GcStores = { images: ObjectStore | null; masters: ObjectStore | null };
+
+type ReadyStores = { images: ObjectStore; masters: ObjectStore };
 
 export type GcSource = {
 	images(): ImageRow[];
@@ -150,6 +154,10 @@ export const defaultGcStores = (): GcStores => {
 	};
 };
 
+export const assertStoresConfigured: (stores: GcStores) => asserts stores is ReadyStores = (stores) => {
+	if (!stores.images || !stores.masters) throw new ImageGcError(STORAGE_NOT_SET_UP);
+};
+
 export const findUnreferencedImages = async (
 	now: Date = new Date(),
 	source: GcSource = databaseSource
@@ -163,10 +171,14 @@ const deleteDerived = async (store: ObjectStore, name: string) => {
 	}
 };
 
-const deleteOne = async (name: string, stores: GcStores, source: GcSource): Promise<'deleted' | 'kept'> => {
+const deleteOne = async (
+	name: string,
+	stores: ReadyStores,
+	source: GcSource
+): Promise<'deleted' | 'kept'> => {
 	if (source.isReferenced(name)) return 'kept';
-	if (stores.images) await deleteDerived(stores.images, name);
-	if (stores.masters) await stores.masters.delete(`masters/${name}`);
+	await deleteDerived(stores.images, name);
+	await stores.masters.delete(`masters/${name}`);
 	if (source.isReferenced(name)) return 'kept';
 	source.deleteRow(name);
 	return 'deleted';
@@ -178,6 +190,7 @@ export const deleteUnreferencedImages = async (
 	now: Date = new Date(),
 	source: GcSource = databaseSource
 ): Promise<GcResult> => {
+	assertStoresConfigured(stores);
 	if (names.length > MAX_DELETE) throw new ImageGcError(`Too many images in one clean-up (limit ${MAX_DELETE})`);
 	const stillUnused = new Set((await findUnreferencedImages(now, source)).map((image) => image.name));
 	const result: GcResult = { deleted: [], kept: [], failed: [] };

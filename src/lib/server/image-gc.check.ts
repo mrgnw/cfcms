@@ -336,14 +336,34 @@ test('a name that was never listed, or is too new, is kept', async () => {
 	const log: Log = [];
 	const rows = [row(1, 10 * DAY)];
 	const { source } = fakeSource(rows, log);
-	const result = await deleteUnreferencedImages([nameOf(1), nameOf(99)], { images: null, masters: null }, now, source);
+	const stores: GcStores = { images: createMemoryObjectStore(), masters: createMemoryObjectStore() };
+	const result = await deleteUnreferencedImages([nameOf(1), nameOf(99)], stores, now, source);
 	assert.deepEqual(result, { deleted: [], kept: [nameOf(1), nameOf(99)], failed: [] });
 	assert.equal(rows.length, 1);
 });
 
+test('delete refuses, and touches nothing, when image storage is not set up', async () => {
+	const log: Log = [];
+	const rows = [row(1, 90 * DAY)];
+	const { source } = fakeSource(rows, log);
+	const stores: GcStores[] = [
+		{ images: null, masters: null },
+		{ images: createMemoryObjectStore(), masters: null },
+		{ images: null, masters: createMemoryObjectStore() }
+	];
+	for (const unready of stores) {
+		await assert.rejects(
+			deleteUnreferencedImages([nameOf(1)], unready, now, source),
+			/Image storage is not set up, so unused images can't be cleaned up yet\./
+		);
+	}
+	assert.equal(rows.length, 1);
+	assert.deepEqual(log, []);
+});
+
 test('delete refuses a list over the cap', async () => {
 	const names = Array.from({ length: MAX_DELETE + 1 }, (_, index) => nameOf(index));
-	await assert.rejects(deleteUnreferencedImages(names, { images: null, masters: null }, now), /Too many images/);
+	await assert.rejects(deleteUnreferencedImages(names, { images: createMemoryObjectStore(), masters: createMemoryObjectStore() }, now), /Too many images/);
 });
 
 test('real store: an old unreferenced image is removed from images.db and both buckets', async () => {

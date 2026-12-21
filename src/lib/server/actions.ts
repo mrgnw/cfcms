@@ -11,7 +11,7 @@ import {
 	setTriageField,
 	upsertVersion
 } from '#lib/server/db.js';
-import { ImageGcError, defaultGcStores, deleteUnreferencedImages, findUnreferencedImages } from '#lib/server/image-gc.js';
+import { ImageGcError, assertStoresConfigured, defaultGcStores, deleteUnreferencedImages, findUnreferencedImages } from '#lib/server/image-gc.js';
 import * as queue from '#lib/server/queue.js';
 import { CheckoutBusyError } from '#lib/server/checkout-lock.js';
 import { hasSiteVersion, shipsHeadText } from '#lib/server/pending.js';
@@ -141,6 +141,7 @@ export const actions = {
 	},
 	findUnusedImages: async () => {
 		try {
+			assertStoresConfigured(defaultGcStores());
 			const images = await findUnreferencedImages();
 			return { unusedImages: { images, totalBytes: images.reduce((sum, image) => sum + image.bytes, 0) } };
 		} catch (caught) {
