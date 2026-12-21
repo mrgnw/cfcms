@@ -11,6 +11,7 @@ import { AwsClient } from 'aws4fetch';
 export interface ObjectStore {
 	list(prefix: string): Promise<Set<string>>;
 	putIfAbsent(key: string, bytes: Uint8Array, contentType: string): Promise<'created' | 'exists'>;
+	delete(key: string): Promise<void>;
 }
 
 export type ObjectStoreConfig = {
@@ -98,6 +99,9 @@ export function createMemoryObjectStore(): ObjectStore & {
 			if (objects.has(key)) return 'exists';
 			objects.set(key, { bytes: bytes.slice(), contentType });
 			return 'created';
+		},
+		async delete(key) {
+			objects.delete(key);
 		}
 	};
 }
@@ -197,9 +201,18 @@ export function createR2ObjectStore(
 		return 'created';
 	}
 
+	async function remove(key: string): Promise<void> {
+		const url = `${bucketUrl}/${key.split('/').map(encodeURIComponent).join('/')}`;
+		const response = await attempt(url, { method: 'DELETE' }, `delete ${bucket}/${key}`);
+		const body = await response.text();
+		if (response.ok || response.status === 404) return;
+		throw new ObjectStoreError(`delete ${bucket}/${key} failed: HTTP ${response.status}${errorCode(body)}`);
+	}
+
 	return {
 		list: (prefix) => serial(() => listAll(prefix)),
-		putIfAbsent: (key, bytes, contentType) => serial(() => put(key, bytes, contentType))
+		putIfAbsent: (key, bytes, contentType) => serial(() => put(key, bytes, contentType)),
+		delete: (key) => serial(() => remove(key))
 	};
 }
 

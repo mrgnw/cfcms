@@ -283,3 +283,69 @@ test('R2 sends one request at a time', async () => {
 		}
 	);
 });
+
+test('memory store deletes one key and tolerates a missing one', async () => {
+	const store = createMemoryObjectStore();
+	await store.putIfAbsent('r1/aa/560.avif', new Uint8Array([1]), 'image/avif');
+	await store.putIfAbsent('r1/aa/1120.avif', new Uint8Array([2]), 'image/avif');
+	await store.delete('r1/aa/560.avif');
+	await store.delete('r1/aa/560.avif');
+	assert.deepEqual(await store.list('r1/'), new Set(['r1/aa/1120.avif']));
+});
+
+test('R2 delete sends DELETE for the encoded key and treats 204 and 404 as done', async () => {
+	let status = 204;
+	await withFakeS3(
+		(request, response) => {
+			assert.equal(request.method, 'DELETE');
+			assert.equal(request.url, '/images/r1/0123456789abcdef/560.avif');
+			response.statusCode = status;
+			response.end(status === 404 ? errorXml('NoSuchKey') : '');
+		},
+		async (config, requests) => {
+			const store = createR2ObjectStore(config, config.imageBucket, FAST);
+			await store.delete('r1/0123456789abcdef/560.avif');
+			status = 404;
+			await store.delete('r1/0123456789abcdef/560.avif');
+			assert.equal(requests.length, 2);
+		}
+	);
+});
+
+test('R2 delete retries 503, fails on 403 without leaking credentials', async () => {
+	let calls = 0;
+	await withFakeS3(
+		(_request, response) => {
+			calls++;
+			response.statusCode = calls < 3 ? 503 : 403;
+			response.end(errorXml(calls < 3 ? 'ServiceUnavailable' : 'AccessDenied'));
+		},
+		async (config) => {
+			const store = createR2ObjectStore(config, config.imageBucket, FAST);
+			await assert.rejects(store.delete('r1/a/560.avif'), (error: Error) => {
+				assert.match(error.message, /delete images\/r1\/a\/560\.avif failed: HTTP 403 AccessDenied/);
+				for (const secret of [SECRET, config.accessKeyId, 'AWS4-HMAC-SHA256', 'Signature']) {
+					assert.ok(!error.message.includes(secret), `message leaks ${secret}`);
+				}
+				return true;
+			});
+			assert.equal(calls, 3);
+		}
+	);
+});
+
+test('R2 delete gives up after 3 attempts on persistent 5xx', async () => {
+	let calls = 0;
+	await withFakeS3(
+		(_request, response) => {
+			calls++;
+			response.statusCode = 500;
+			response.end(errorXml('InternalError'));
+		},
+		async (config) => {
+			const store = createR2ObjectStore(config, config.imageBucket, FAST);
+			await assert.rejects(store.delete('r1/a/560.avif'), /HTTP 500 InternalError after 3 attempts/);
+			assert.equal(calls, 3);
+		}
+	);
+});
