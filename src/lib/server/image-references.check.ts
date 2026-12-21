@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { extractImageReferences } from './image-references.ts';
+import { extractImageReferences, scanImageReferences } from './image-references.ts';
 
 test('extracts unique local image names from Markdown destinations', () => {
 	const body = [
@@ -38,7 +38,7 @@ test('ignores remote URLs, malformed local paths and Markdown examples in code',
 	assert.deepEqual(extractImageReferences(body), []);
 });
 
-test('extracts local image names from HTML img tags outside code', () => {
+test('raw HTML img tags are reported separately and never count as Markdown references', () => {
 	const body = [
 		'<img alt="a" src="/img/5555555555555555.png">',
 		'',
@@ -46,11 +46,16 @@ test('extracts local image names from HTML img tags outside code', () => {
 		'',
 		'<figure><img src=/img/7777777777777777.gif></figure>',
 		'',
-		'`<img src="/img/8888888888888888.png">`'
+		'`<img src="/img/8888888888888888.png">`',
+		'',
+		'![ok](/img/9999999999999999.png)'
 	].join('\n');
-	assert.deepEqual(extractImageReferences(body).sort(), [
+	const references = scanImageReferences(body);
+	assert.deepEqual(references.markdown, ['9999999999999999.png']);
+	assert.deepEqual(references.html.sort(), [
 		'5555555555555555.png',
 		'6666666666666666.jpg',
 		'7777777777777777.gif'
 	]);
+	assert.deepEqual(extractImageReferences(body), ['9999999999999999.png']);
 });
