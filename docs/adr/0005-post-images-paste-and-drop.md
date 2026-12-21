@@ -1,6 +1,6 @@
 # 0005. Post images are uploaded by paste or drop and stored content-addressed in the blog checkout
 
-Status: proposed · 2026-12-20 · related [0003](0003-bluesky-content-model-and-media.md)
+Status: accepted, storage superseded by 0006 · 2026-12-20 · related [0003](0003-bluesky-content-model-and-media.md)
 
 The Storage, Preview and Publish bullets are superseded by [0006](0006-image-storage-and-publish-pipeline.md).
 

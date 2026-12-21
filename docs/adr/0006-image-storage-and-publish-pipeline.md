@@ -1,6 +1,6 @@
 # 0006. Image masters live in a separate SQLite file, as AVIF when that is smaller; publish derives variants once and stores them in R2
 
-Status: proposed · 2026-12-20, master format revised the same day after measuring screenshots · supersedes the Storage, Preview and Publish parts of [0005](0005-post-images-paste-and-drop.md) · related [0003](0003-bluesky-content-model-and-media.md), [#16](https://github.com/mrgnw/cfcms/issues/16), [#22](https://github.com/mrgnw/cfcms/issues/22)
+Status: accepted · 2026-12-20, master format revised the same day after measuring screenshots · supersedes the Storage, Preview and Publish parts of [0005](0005-post-images-paste-and-drop.md) · related [0003](0003-bluesky-content-model-and-media.md), [#16](https://github.com/mrgnw/cfcms/issues/16), [#22](https://github.com/mrgnw/cfcms/issues/22)
 
 ## Context
 
