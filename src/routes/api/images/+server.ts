@@ -1,6 +1,6 @@
 import { json } from '@sveltejs/kit';
-import { CheckoutBusyError, withCheckoutLock } from '#lib/server/checkout-lock.js';
-import { detectImageExtension, storeImage } from '#lib/server/images.js';
+import { storeImage } from '#lib/server/image-store.js';
+import { ImageRejected, detectImageExtension } from '#lib/server/images.js';
 import type { RequestHandler } from './$types';
 
 const maxFileBytes = 10 * 1024 * 1024;
@@ -50,13 +50,14 @@ export const POST: RequestHandler = async ({ request }) => {
 
 	const data = Buffer.from(await file.arrayBuffer());
 	const extension = detectImageExtension(data);
+	if (extension === 'heic') return uploadError(415, 'HEIC upload is not supported yet');
 	if (!extension) return uploadError(415, 'Unsupported image type');
 
 	try {
-		const name = await withCheckoutLock(() => storeImage(data, extension));
+		const name = await storeImage(data, extension);
 		return json({ url: `/img/${name}`, name, bytes: data.length });
 	} catch (caught) {
-		if (caught instanceof CheckoutBusyError) return uploadError(409, caught.message);
+		if (caught instanceof ImageRejected) return uploadError(caught.status, caught.message);
 		console.error('Image upload failed', caught);
 		return uploadError(500, 'Could not store image');
 	}

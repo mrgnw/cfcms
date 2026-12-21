@@ -1,0 +1,107 @@
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import assert from 'node:assert/strict';
+import {
+	ImageRejected, chooseMaster, imageContentTypes, imageExtension, probeImage,
+	type ImageExtension, type ImageProbe, type Master
+} from './images';
+import { imageDatabasePath } from './paths';
+
+export const maxMasterBytes = 8 * 1024 ** 3;
+const pageSize = 16384;
+
+let instance: DatabaseSync | null = null;
+
+const db = () => {
+	if (instance) return instance;
+
+	const fresh = !existsSync(imageDatabasePath);
+	mkdirSync(dirname(imageDatabasePath), { recursive: true });
+	const opened = new DatabaseSync(imageDatabasePath, { timeout: 5_000 });
+	opened.exec(`
+		PRAGMA page_size = ${pageSize};
+
+		CREATE TABLE IF NOT EXISTS images (
+			name TEXT PRIMARY KEY,
+			upload_sha256 TEXT NOT NULL UNIQUE,
+			upload_format TEXT NOT NULL,
+			upload_bytes INTEGER NOT NULL,
+			format TEXT NOT NULL,
+			bytes INTEGER NOT NULL,
+			width INTEGER NOT NULL,
+			height INTEGER NOT NULL,
+			frames INTEGER NOT NULL,
+			has_alpha INTEGER NOT NULL,
+			created_at TEXT NOT NULL,
+			data BLOB NOT NULL
+		) STRICT;
+	`);
+	if (fresh) {
+		const row = opened.prepare('PRAGMA page_size').get() as { page_size: number };
+		assert.equal(row.page_size, pageSize);
+	}
+	instance = opened;
+	return opened;
+};
+
+type Row = Record<string, unknown>;
+
+const findName = (sha256: string) => {
+	const row = db().prepare('SELECT name FROM images WHERE upload_sha256 = ?').get(sha256) as Row | undefined;
+	return row ? String(row.name) : null;
+};
+
+const insertMaster = (
+	sha256: string, upload: Buffer, uploadFormat: ImageExtension, master: Master, probe: ImageProbe
+) => {
+	assert.ok(master.data.length > 0);
+	const conn = db();
+	conn.exec('BEGIN IMMEDIATE');
+	try {
+		const total = conn.prepare('SELECT COALESCE(SUM(bytes), 0) AS total FROM images').get() as { total: number };
+		if (total.total + master.data.length > maxMasterBytes) {
+			throw new ImageRejected(507, 'Image store is full (8 GiB of masters)');
+		}
+		const name = `${sha256.slice(0, 16)}.${master.format}`;
+		conn.prepare(`INSERT OR IGNORE INTO images
+			(name, upload_sha256, upload_format, upload_bytes, format, bytes, width, height, frames, has_alpha,
+				created_at, data)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+			name, sha256, uploadFormat, upload.length, master.format, master.data.length,
+			probe.width, probe.height, probe.frames, probe.hasAlpha ? 1 : 0, new Date().toISOString(), master.data
+		);
+		conn.exec('COMMIT');
+		return name;
+	} catch (caught) {
+		conn.exec('ROLLBACK');
+		throw caught;
+	}
+};
+
+export const storeImage = async (upload: Buffer, extension: ImageExtension) => {
+	const sha256 = createHash('sha256').update(upload).digest('hex');
+	const existing = findName(sha256);
+	if (existing) return existing;
+
+	const probe = await probeImage(upload, extension);
+	const master = await chooseMaster(upload, extension, probe);
+	insertMaster(sha256, upload, extension, master, probe);
+	const name = findName(sha256);
+	assert.ok(name && imageExtension(name), 'stored image has a valid name');
+	return name;
+};
+
+export const getImage = (name: string) => {
+	const extension = imageExtension(name);
+	if (!extension) return null;
+	const row = db().prepare('SELECT data FROM images WHERE name = ?').get(name) as Row | undefined;
+	if (!row) return null;
+	return { data: row.data as Uint8Array, contentType: imageContentTypes[extension] };
+};
+
+export const missingImages = (names: Iterable<string>) => {
+	const statement = db().prepare('SELECT 1 AS present FROM images WHERE name = ?');
+	return [...names].filter((name) => !statement.get(name));
+};
