@@ -2,6 +2,8 @@
 
 Status: proposed · 2026-12-20 · related [0003](0003-bluesky-content-model-and-media.md)
 
+The Storage, Preview and Publish bullets are superseded by [0006](0006-image-storage-and-publish-pipeline.md).
+
 ## Context
 
 Posts are Markdown with no way to add an image. The author wants to paste or drop an image into the editor and have it appear in the post and on the published blog. Two body editors exist (Milkdown, Aragonite). Publish renders into the blog checkout and commits chosen paths, so an image must live in that checkout to ship. ADR 0003 already puts Bluesky images there, content-addressed.
