@@ -38,10 +38,15 @@ export const backupMasters = async (store: ObjectStore): Promise<MastersBackupRe
 	}
 };
 
-export type RestoreReport = { restored: number; skipped: number; failed: { name: string; reason: string }[] };
+export type RestoreReport = {
+	restored: number;
+	skipped: number;
+	conflicts: string[];
+	failed: { name: string; reason: string }[];
+};
 
 export const restoreMasters = async (store: ReadableObjectStore): Promise<RestoreReport> => {
-	const report: RestoreReport = { restored: 0, skipped: 0, failed: [] };
+	const report: RestoreReport = { restored: 0, skipped: 0, conflicts: [], failed: [] };
 	const existing = new Set(listImageNames());
 	for (const key of [...await store.list(MASTERS_PREFIX)].sort()) {
 		const name = key.slice(MASTERS_PREFIX.length);
@@ -52,8 +57,10 @@ export const restoreMasters = async (store: ReadableObjectStore): Promise<Restor
 		try {
 			const bytes = await store.get(key);
 			if (!bytes) throw new Error('object disappeared');
-			if (await restoreMaster(name, Buffer.from(bytes))) report.restored += 1;
-			else report.skipped += 1;
+			const outcome = await restoreMaster(name, Buffer.from(bytes));
+			if (outcome === 'restored') report.restored += 1;
+			else if (outcome === 'exists') report.skipped += 1;
+			else report.conflicts.push(name);
 		} catch (caught) {
 			report.failed.push({ name, reason: caught instanceof Error ? caught.message : String(caught) });
 		}

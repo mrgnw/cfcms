@@ -12,7 +12,7 @@ after(() => rm(root, { recursive: true, force: true }));
 process.env.BLOG_CMS_DB = join(root, 'cms.db');
 delete process.env.R2_MASTERS_BUCKET;
 
-const { storeImage, getImage } = await import('./image-store.ts');
+const { storeImage, getImage, listImageNames, restoreMaster } = await import('./image-store.ts');
 const { getMetaValue } = await import('./db.ts');
 const { createMemoryObjectStore } = await import('./object-store.ts');
 const {
@@ -95,11 +95,11 @@ test('restore rebuilds a deleted row with the same name and bytes and skips exis
 	database.close();
 	assert.equal(getImage(victim), null);
 
-	assert.deepEqual(await restoreMasters(store), { restored: 1, skipped: names.size - 1, failed: [] });
+	assert.deepEqual(await restoreMasters(store), { restored: 1, skipped: names.size - 1, conflicts: [], failed: [] });
 	assert.ok(Buffer.from(getImage(victim)!.data).equals(before));
 	assert.ok(Buffer.from(getImage(keeper)!.data).equals(keeperBefore));
 	assert.equal(await storeImage(await solid(0), 'png'), victim);
-	assert.deepEqual(await restoreMasters(store), { restored: 0, skipped: names.size, failed: [] });
+	assert.deepEqual(await restoreMasters(store), { restored: 0, skipped: names.size, conflicts: [], failed: [] });
 });
 
 test('restore reports an undecodable object and keeps going', async () => {
@@ -108,4 +108,36 @@ test('restore reports an undecodable object and keeps going', async () => {
 	const report = await restoreMasters(store);
 	assert.equal(report.restored, 0);
 	assert.deepEqual(report.failed.map((entry) => entry.name), ['0000000000000000.png']);
+});
+
+test('restoreMaster reports restored, exists and conflict distinctly', async () => {
+	const bytes = await solid(200, 33);
+	const name = await storeImage(bytes, 'png');
+	assert.equal(await restoreMaster(name, bytes), 'exists');
+
+	const moved = `${'f'.repeat(16)}.png`;
+	const database = new DatabaseSync(join(root, 'images.db'));
+	database.prepare('UPDATE images SET name = ? WHERE name = ?').run(moved, name);
+	database.close();
+
+	assert.equal(await restoreMaster(name, bytes), 'conflict');
+	assert.equal(getImage(name), null);
+	assert.ok(getImage(moved));
+});
+
+test('restoreMasters lists a conflict and does not count it as restored', async () => {
+	const store = createMemoryObjectStore();
+	const bytes = await solid(201, 34);
+	const name = await storeImage(bytes, 'png');
+	const database = new DatabaseSync(join(root, 'images.db'));
+	database.prepare('UPDATE images SET name = ? WHERE name = ?').run(`${'e'.repeat(16)}.png`, name);
+	database.close();
+	await store.putIfAbsent(`masters/${name}`, bytes, 'image/png');
+	for (const existing of listImageNames()) if (existing !== `${'e'.repeat(16)}.png`) await store.delete(`masters/${existing}`);
+
+	const report = await restoreMasters(store);
+
+	assert.equal(report.restored, 0);
+	assert.deepEqual(report.conflicts, [name]);
+	assert.deepEqual(report.failed, []);
 });
