@@ -114,7 +114,7 @@ export function manifestEntry(
 	assert(avif.length > 0, 'plan has no avif output');
 	return {
 		width: fallback.width,
-		height: Math.round((masterDims.height * fallback.width) / masterDims.width),
+		height: Math.max(1, Math.round((masterDims.height * fallback.width) / masterDims.width)),
 		src: url(fallback),
 		sources: [{ type: 'image/avif', srcset: avif.map((output) => `${url(output)} ${output.width}w`).join(', ') }]
 	};

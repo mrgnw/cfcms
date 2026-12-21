@@ -102,6 +102,18 @@ test('manifest dimensions equal the rendered fallback', async () => {
 	assert.equal(entry.height, rendered.height);
 });
 
+test('manifest dimensions match rendered fallbacks across aspect ratios', async () => {
+	for (const [width, height] of [[3000, 1], [2240, 3], [1121, 3], [1, 7], [100, 500], [2001, 1333], [3000, 4000]]) {
+		const bytes = await solid(width, height).png().toBuffer();
+		const info = master({ width, height });
+		const plan = planOutputs(info);
+		const rendered = await sharp((await renderOutput(bytes, plan.at(-1)!)).bytes).metadata();
+		const entry = manifestEntry(NAME, BASE_URL, plan, info);
+		assert.equal(entry.width, rendered.width);
+		assert.equal(entry.height, rendered.height);
+	}
+});
+
 test('EXIF orientation is applied and no metadata is written', async () => {
 	const bytes = await solid(1600, 800)
 		.withMetadata({ orientation: 6, exif: { IFD0: { Copyright: 'secret', ImageDescription: 'secret' } } })
