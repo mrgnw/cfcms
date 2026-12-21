@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { lstat, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { pageStoredTexts } from './db';
+import { pageStoredTexts, storedTextsContaining } from './db';
 import { RECIPE_VERSION } from './image-recipe';
 import { deleteImageRow, listImageRows, type ImageRow } from './image-store';
 import { createR2ObjectStore, loadObjectStoreConfig, type ObjectStore } from './object-store';
@@ -11,6 +11,7 @@ export const MIN_AGE_DAYS = 30;
 export const MAX_TEXTS = 200_000;
 export const MAX_DELETE = 2_000;
 const PAGE_SIZE = 500;
+const MAX_CANDIDATE_TEXTS = 500;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const NAME_TOKEN = /\/img\/([0-9a-f]{16}\.[a-z0-9]+)(?![A-Za-z0-9_-])/g;
 export const MAX_SCAN_FILES = 50_000;
@@ -31,6 +32,7 @@ export type GcStores = { images: ObjectStore | null; masters: ObjectStore | null
 export type GcSource = {
 	images(): ImageRow[];
 	texts(): AsyncIterable<string>;
+	isReferenced(name: string): boolean;
 	deleteRow(name: string): void;
 };
 
@@ -126,9 +128,16 @@ async function* everyText(): AsyncGenerator<string> {
 	yield* manifestTexts();
 }
 
+const storedTextMentions = (name: string): boolean => {
+	const candidates = storedTextsContaining(`/img/${name}`, MAX_CANDIDATE_TEXTS);
+	if (candidates.length >= MAX_CANDIDATE_TEXTS) return true;
+	return candidates.some((text) => [...text.matchAll(NAME_TOKEN)].some((match) => match[1] === name));
+};
+
 export const databaseSource: GcSource = {
 	images: listImageRows,
 	texts: everyText,
+	isReferenced: storedTextMentions,
 	deleteRow: deleteImageRow
 };
 
@@ -154,10 +163,13 @@ const deleteDerived = async (store: ObjectStore, name: string) => {
 	}
 };
 
-const deleteOne = async (name: string, stores: GcStores, source: GcSource) => {
+const deleteOne = async (name: string, stores: GcStores, source: GcSource): Promise<'deleted' | 'kept'> => {
+	if (source.isReferenced(name)) return 'kept';
 	if (stores.images) await deleteDerived(stores.images, name);
 	if (stores.masters) await stores.masters.delete(`masters/${name}`);
+	if (source.isReferenced(name)) return 'kept';
 	source.deleteRow(name);
+	return 'deleted';
 };
 
 export const deleteUnreferencedImages = async (
@@ -175,8 +187,8 @@ export const deleteUnreferencedImages = async (
 			continue;
 		}
 		try {
-			await deleteOne(name, stores, source);
-			result.deleted.push(name);
+			if ((await deleteOne(name, stores, source)) === 'deleted') result.deleted.push(name);
+			else result.kept.push(name);
 		} catch (caught) {
 			result.failed.push({ name, reason: caught instanceof Error ? caught.message : String(caught) });
 		}

@@ -162,6 +162,7 @@ const fakeSource = (rows: ImageRow[], log: Log) => {
 	const source: GcSource = {
 		images: () => rows.slice(),
 		texts: () => (async function* () { yield* texts; })(),
+		isReferenced: (name) => texts.some((text) => text.includes(`/img/${name}`)),
 		deleteRow: (name) => {
 			log.push(`row ${name}`);
 			rows.splice(rows.findIndex((entry) => entry.name === name), 1);
@@ -268,6 +269,67 @@ test('a reference added between the dry run and the confirm keeps the image', as
 	assert.ok(rows.some((entry) => entry.name === nameOf(1)));
 	assert.equal(derived.memory.objects.size, 3);
 	assert.ok(masters.memory.objects.has(`masters/${nameOf(1)}`));
+});
+
+test('a reference added between two individual deletes keeps that image and deletes the others', async () => {
+	const log: Log = [];
+	const rows = [row(1, 90 * DAY), row(2, 90 * DAY), row(3, 90 * DAY)];
+	const { source, setTexts } = fakeSource(rows, log);
+	const racing: GcSource = {
+		...source,
+		deleteRow: (name) => {
+			source.deleteRow(name);
+			if (name === nameOf(1)) setTexts([`added meanwhile ${reference(2)}`]);
+		}
+	};
+	const derived = loggingStore(log, 'derived');
+	const masters = loggingStore(log, 'master');
+	await seed(derived.store, masters.store, 1, 2, 3);
+
+	const listed = (await findUnreferencedImages(now, racing)).map((image) => image.name);
+	assert.deepEqual(listed, [nameOf(1), nameOf(2), nameOf(3)]);
+	const result = await deleteUnreferencedImages(listed, { images: derived.store, masters: masters.store }, now, racing);
+
+	assert.deepEqual(result, { deleted: [nameOf(1), nameOf(3)], kept: [nameOf(2)], failed: [] });
+	assert.deepEqual(rows.map((entry) => entry.name), [nameOf(2)]);
+	assert.equal(derived.memory.objects.size, 3);
+	assert.deepEqual([...masters.memory.objects.keys()], [`masters/${nameOf(2)}`]);
+});
+
+test('a reference that appears while the remote copies are deleted keeps the row', async () => {
+	const log: Log = [];
+	const rows = [row(1, 90 * DAY)];
+	const { source, setTexts } = fakeSource(rows, log);
+	const derived = loggingStore(log, 'derived');
+	const masters = createMemoryObjectStore();
+	const slowMasters: ObjectStore = {
+		...masters,
+		list: (prefix) => masters.list(prefix),
+		putIfAbsent: (key, bytes, type) => masters.putIfAbsent(key, bytes, type),
+		delete: async (key) => {
+			setTexts([reference(1)]);
+			await masters.delete(key);
+		}
+	};
+	await seed(derived.store, slowMasters, 1);
+
+	const result = await deleteUnreferencedImages([nameOf(1)], { images: derived.store, masters: slowMasters }, now, source);
+
+	assert.deepEqual(result, { deleted: [], kept: [nameOf(1)], failed: [] });
+	assert.equal(rows.length, 1);
+});
+
+test('the database source sees a reference saved after the scan, by exact name token only', async () => {
+	const name = nameOf(0x51);
+	assert.equal(databaseSource.isReferenced(name), false);
+	appendRevision('late-a.md', 'title: L', `/img/${name}x and /img/${hex(0x51)}.jpg`, 'h-late-a', 'site');
+	assert.equal(databaseSource.isReferenced(name), false);
+	appendRevision('late-b.md', 'title: L', reference(0x51), 'h-late-b', 'site');
+	assert.equal(databaseSource.isReferenced(name), true);
+	upsertVersion({
+		path: 'late-c.md', writer: 'llm', sessionId: 'sess', baseHash: 'h-late-c', frontmatter: 'title: C', body: reference(0x52)
+	});
+	assert.equal(databaseSource.isReferenced(nameOf(0x52)), true);
 });
 
 test('a name that was never listed, or is too new, is kept', async () => {
