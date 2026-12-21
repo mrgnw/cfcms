@@ -8,11 +8,12 @@
 	import type { PendingChange, PublicationRecoveryPreview, PublishData, PublishSchedule as Schedule } from '#lib/types.js';
 
 	let {
-		changes, lastPublishedAt, pendingPush = false, publicationRecovery, backupStatus, schedule = null, scheduleDrift = null
+		changes, lastPublishedAt, pendingPush = false, publicationRecovery, backupStatus, mastersBackup = null, schedule = null, scheduleDrift = null
 	}: {
 		changes: PendingChange[]; lastPublishedAt: string | null; pendingPush?: boolean;
 		publicationRecovery?: PublicationRecoveryPreview;
 		backupStatus?: { pendingCommit: string | null; error: string | null; message: string | null; remoteCommit: string | null };
+		mastersBackup?: { pending: number; failed: boolean } | null;
 		schedule?: Schedule | null; scheduleDrift?: string | null;
 	} = $props();
 
@@ -257,6 +258,11 @@
 
 	{#if lastPublishedAt}
 		<p class="note">last publication committed {new Date(lastPublishedAt).toLocaleString()}</p>
+	{/if}
+	{#if mastersBackup?.pending}
+		<p class={mastersBackup.failed ? 'error' : 'note'} role={mastersBackup.failed ? 'alert' : undefined}>
+			{mastersBackup.pending === 1 ? '1 image is' : `${mastersBackup.pending} images are`} not backed up yet.{mastersBackup.failed ? ' The last attempt failed and will be retried.' : ''}
+		</p>
 	{/if}
 	{#if publicationRecovery && backupStatus}
 		<RecoveryPanel publication={publicationRecovery} backup={backupStatus} disabled={publishing}

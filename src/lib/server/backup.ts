@@ -7,6 +7,7 @@ import { contentBaseDirectory } from './paths';
 import { assertCheckoutWriteLock, CheckoutBusyError, withCheckoutLock } from './checkout-lock';
 import { assertNoPendingPublishMutation, getRemoteMain, hasPendingPublishPush, isAncestor } from './publish-push';
 import { snapshotPublishTree } from './publish-snapshot';
+import { maybeBackupMasters } from './image-masters-backup';
 
 const backupRelativePath = '.cms/cms-backup.db';
 const dailyMs = 24 * 60 * 60 * 1000;
@@ -183,6 +184,7 @@ const backupIsDue = () => {
 };
 
 export const maybeDailyBackup = () => {
+	void maybeBackupMasters();
 	if (!backupIsDue()) return;
 	return startBackup(async () => {
 		if (backupIsDue()) await backupLockedCheckout();
