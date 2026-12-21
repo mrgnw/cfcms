@@ -3,14 +3,17 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import assert from 'node:assert/strict';
+import { chooseMaster, masterFromHeic, type Master, type MasterOptions } from './image-master';
 import {
-	ImageRejected, chooseMaster, imageContentTypes, imageExtension, probeImage,
-	type ImageExtension, type ImageProbe, type Master
+	ImageRejected, imageContentTypes, imageExtension, probeImage,
+	type ImageExtension, type ImageProbe
 } from './images';
 import { imageDatabasePath } from './paths';
 
 export const maxMasterBytes = 8 * 1024 ** 3;
 const pageSize = 16384;
+
+export type UploadFormat = ImageExtension | 'heic';
 
 let instance: DatabaseSync | null = null;
 
@@ -54,7 +57,7 @@ const findName = (sha256: string) => {
 };
 
 const insertMaster = (
-	sha256: string, upload: Buffer, uploadFormat: ImageExtension, master: Master, probe: ImageProbe
+	sha256: string, upload: Buffer, uploadFormat: UploadFormat, master: Master, probe: ImageProbe
 ) => {
 	assert.ok(master.data.length > 0);
 	const conn = db();
@@ -80,13 +83,18 @@ const insertMaster = (
 	}
 };
 
-export const storeImage = async (upload: Buffer, extension: ImageExtension) => {
+const buildMaster = async (upload: Buffer, extension: UploadFormat, options: MasterOptions) => {
+	if (extension === 'heic') return masterFromHeic(upload, options);
+	const probe = await probeImage(upload, extension);
+	return { probe, master: await chooseMaster(upload, extension, probe) };
+};
+
+export const storeImage = async (upload: Buffer, extension: UploadFormat, options: MasterOptions = {}) => {
 	const sha256 = createHash('sha256').update(upload).digest('hex');
 	const existing = findName(sha256);
 	if (existing) return existing;
 
-	const probe = await probeImage(upload, extension);
-	const master = await chooseMaster(upload, extension, probe);
+	const { probe, master } = await buildMaster(upload, extension, options);
 	insertMaster(sha256, upload, extension, master, probe);
 	const name = findName(sha256);
 	assert.ok(name && imageExtension(name), 'stored image has a valid name');
@@ -99,6 +107,12 @@ export const getImage = (name: string) => {
 	const row = db().prepare('SELECT data FROM images WHERE name = ?').get(name) as Row | undefined;
 	if (!row) return null;
 	return { data: row.data as Uint8Array, contentType: imageContentTypes[extension] };
+};
+
+export const imageBytes = (name: string) => {
+	const row = db().prepare('SELECT bytes FROM images WHERE name = ?').get(name) as Row | undefined;
+	assert.ok(row, 'stored image has a row');
+	return Number(row.bytes);
 };
 
 export const missingImages = (names: Iterable<string>) => {

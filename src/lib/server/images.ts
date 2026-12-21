@@ -40,7 +40,7 @@ const webpChunks = ['VP8 ', 'VP8L', 'VP8X'].map((tag) => Buffer.from(tag));
 const ftyp = Buffer.from('ftyp');
 const brands = (names: string[]) => names.map((brand) => Buffer.from(brand));
 const avifBrands = brands(['avif', 'avis']);
-const heicBrands = brands(['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis']);
+const heicBrands = brands(['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'mif1', 'msf1']);
 
 const hasBrand = (data: Buffer, wanted: Buffer[]) => {
 	if (!startsWith(data, ftyp, 4)) return false;
@@ -110,9 +110,3 @@ export const probeImage = async (data: Buffer, extension: ImageExtension): Promi
 		throw unreadable(extension);
 	}
 };
-
-export type Master = { data: Buffer; format: ImageExtension };
-
-export const chooseMaster = async (upload: Buffer, format: ImageExtension, _probe: ImageProbe): Promise<Master> =>
-	({ data: upload, format });
-
