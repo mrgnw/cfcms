@@ -6,7 +6,7 @@ import { renderSvx, svxSlug } from '#lib/svx.js';
 import { isPending, statusOf } from '#lib/types.js';
 import { spawn } from 'node:child_process';
 import { mkdir, readdir, stat, unlink, writeFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { backupLockedCheckout } from './backup';
 import { withCheckoutLock } from './checkout-lock';
 import { getPostFilePath, getPostGitPath, initializeContentLocked, listPostsLocked, type Post } from './content';
@@ -17,8 +17,8 @@ import {
 import { recordPublishedState } from './deploy-state';
 import { commitPaths, getCurrentBranch, getHeadCommit, pushContent, retainPushCommit } from './git';
 import { extractImageReferences } from './image-references';
-import { imageDirectoryExists, imageFileInfo } from './images';
-import { contentBaseDirectory, imageDirectory, imageGitDirectory, svxDirectory } from './paths';
+import { missingImages } from './image-store';
+import { contentBaseDirectory, svxDirectory } from './paths';
 import { snapshotPublishTree } from './publish-snapshot';
 import {
 	assertPendingPublishTip, getPendingPublishPush, reconcilePublishedPush, setPendingPublishPush
@@ -151,18 +151,13 @@ const renderSvxDirectory = async (entries: LiveEntry[]) => {
 	}
 };
 
-const assertPostImagesExist = async (posts: Post[]) => {
+const assertLiveImagesExist = (entries: LiveEntry[]) => {
 	const checked = new Set<string>();
-	let directoryExists: boolean | undefined;
-	for (const post of posts) {
-		for (const name of extractImageReferences(post.body)) {
-			if (checked.has(name)) continue;
-			directoryExists ??= await imageDirectoryExists();
-			if (!directoryExists || !(await imageFileInfo(join(imageDirectory, name)))?.isFile()) {
-				throw new Error(`Missing image /img/${name} referenced by ${post.path}`);
-			}
-			checked.add(name);
-		}
+	for (const entry of entries) {
+		const names = extractImageReferences(entry.body).filter((name) => !checked.has(name));
+		const [missing] = missingImages(names);
+		if (missing) throw new Error(`Missing image /img/${missing} referenced by ${entry.path}`);
+		for (const name of names) checked.add(name);
 	}
 };
 
@@ -283,8 +278,8 @@ export const publishLocked = async (pins?: PinnedRevision[]) => {
 		throw new Error('Nothing staged for publish');
 	}
 
-	await assertPostImagesExist(going);
 	const liveSet = buildLiveSet(posts, published, staged);
+	assertLiveImagesExist(liveSet);
 	const paths = [svxGitDirectory, iconGitDirectory, ...going.map((post) => getPostGitPath(post.path))];
 	const snapshot = await snapshotPublishTree(paths);
 	let committed = false;
@@ -307,7 +302,7 @@ export const publishLocked = async (pins?: PinnedRevision[]) => {
 		}
 
 		let reconciled: string | null = null;
-		const commit = await commitPaths([...paths, imageGitDirectory], 'cms: publish', async (commitPaths) => {
+		const commit = await commitPaths(paths, 'cms: publish', async (commitPaths) => {
 			reconciled = await assertRecoveredPathsPreserved(commitPaths);
 		});
 		if (!commit.ok) throw new Error(`Publish commit failed: ${commit.output}`);
