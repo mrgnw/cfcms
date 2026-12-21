@@ -33,6 +33,7 @@ export type ObjectStoreLimits = {
 	requestTimeoutMs: number;
 	maxAttempts: number;
 	backoffMs: number;
+	timeoutSignal?: (ms: number) => AbortSignal;
 };
 
 export const DEFAULT_LIMITS: ObjectStoreLimits = {
@@ -134,6 +135,10 @@ export function createR2ObjectStore(
 		return result;
 	}
 
+	function requestSignal(): AbortSignal {
+		return limits.timeoutSignal ? limits.timeoutSignal(limits.requestTimeoutMs) : AbortSignal.timeout(limits.requestTimeoutMs);
+	}
+
 	async function attempt(url: string, init: RequestInit, what: string): Promise<Reply> {
 		for (let n = 1; ; n++) {
 			const failure = await tryOnce(url, init, what);
@@ -150,7 +155,7 @@ export function createR2ObjectStore(
 	): Promise<{ reply: Reply; reason?: never } | { reply?: never; reason: string }> {
 		let reply: Reply;
 		try {
-			const response = await client.fetch(url, { ...init, signal: AbortSignal.timeout(limits.requestTimeoutMs) });
+			const response = await client.fetch(url, { ...init, signal: requestSignal() });
 			reply = { status: response.status, bytes: await readBody(response) };
 		} catch (error) {
 			return { reason: `${what} failed: ${describeNetworkError(error, limits.requestTimeoutMs)}` };

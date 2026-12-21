@@ -239,14 +239,20 @@ test('R2 does not retry a 403 and the error carries no credentials', async () =>
 });
 
 test('R2 times out a stalled request and retries it', async () => {
+	const timers: AbortController[] = [];
+	const timeoutSignal = () => {
+		const timer = new AbortController();
+		timers.push(timer);
+		return timer.signal;
+	};
 	let calls = 0;
 	await withFakeS3(
 		(_request, response) => {
-			if (++calls < 3) return;
+			if (++calls < 3) return timers[calls - 1].abort();
 			response.end('');
 		},
 		async (config) => {
-			const store = createR2ObjectStore(config, config.imageBucket, { ...FAST, requestTimeoutMs: 50 });
+			const store = createR2ObjectStore(config, config.imageBucket, { ...FAST, timeoutSignal });
 			assert.equal(await store.putIfAbsent('r1/a/560.avif', new Uint8Array([1]), 'image/avif'), 'created');
 			assert.equal(calls, 3);
 		}
