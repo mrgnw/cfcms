@@ -52,7 +52,8 @@ const db = () => {
 type Row = Record<string, unknown>;
 
 const findName = (sha256: string) => {
-	const row = db().prepare('SELECT name FROM images WHERE upload_sha256 = ?').get(sha256) as Row | undefined;
+	const row = db().prepare('SELECT name FROM images WHERE upload_sha256 = ? OR name LIKE ?')
+		.get(sha256, `${sha256.slice(0, 16)}.%`) as Row | undefined;
 	return row ? String(row.name) : null;
 };
 
@@ -133,4 +134,24 @@ export const getImageMeta = (name: string): ImageMeta | null => {
 		hasAlpha: Number(row.has_alpha) === 1,
 		format: String(row.format)
 	};
+};
+
+export const listImageNames = () =>
+	(db().prepare('SELECT name FROM images ORDER BY created_at, name').all() as Row[]).map((row) => String(row.name));
+
+export const restoreMaster = async (name: string, data: Buffer) => {
+	const extension = imageExtension(name);
+	assert.ok(extension, 'restored name is a valid image name');
+	if (db().prepare('SELECT 1 AS present FROM images WHERE name = ?').get(name)) return false;
+	const probe = await probeImage(data, extension);
+	const digest = createHash('sha256').update(data).digest('hex');
+	const uploadSha256 = name.slice(0, 16) + digest.slice(16);
+	db().prepare(`INSERT OR IGNORE INTO images
+		(name, upload_sha256, upload_format, upload_bytes, format, bytes, width, height, frames, has_alpha,
+			created_at, data)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+		name, uploadSha256, extension, data.length, extension, data.length,
+		probe.width, probe.height, probe.frames, probe.hasAlpha ? 1 : 0, new Date().toISOString(), data
+	);
+	return true;
 };
