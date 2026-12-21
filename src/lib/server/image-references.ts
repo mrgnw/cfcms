@@ -20,8 +20,11 @@ const htmlImageSource = /<img\b[^>]*?\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+
 const htmlImageUrls = (html: string) =>
 	[...html.matchAll(htmlImageSource)].map((match) => match[1] ?? match[2] ?? match[3]);
 
-export const extractImageReferences = (body: string): string[] => {
-	const names = new Set<string>();
+export type ImageReferences = { markdown: string[]; html: string[] };
+
+export const scanImageReferences = (body: string): ImageReferences => {
+	const markdown = new Set<string>();
+	const html = new Set<string>();
 	const definitions = new Map<string, string>();
 	const references = new Set<string>();
 	const pending: MarkdownNode[] = [fromMarkdown(body)];
@@ -36,12 +39,12 @@ export const extractImageReferences = (body: string): string[] => {
 		}
 		if ((node.type === 'image' || node.type === 'link') && node.url !== undefined) {
 			const name = localImageName(node.url);
-			if (name) names.add(name);
+			if (name) markdown.add(name);
 		}
 		if (node.type === 'html' && node.value !== undefined) {
 			for (const url of htmlImageUrls(node.value)) {
 				const name = localImageName(url);
-				if (name) names.add(name);
+				if (name) html.add(name);
 			}
 		}
 		if (node.children) {
@@ -55,7 +58,9 @@ export const extractImageReferences = (body: string): string[] => {
 		const url = definitions.get(reference);
 		if (url === undefined) continue;
 		const name = localImageName(url);
-		if (name) names.add(name);
+		if (name) markdown.add(name);
 	}
-	return [...names];
+	return { markdown: [...markdown], html: [...html] };
 };
+
+export const extractImageReferences = (body: string): string[] => scanImageReferences(body).markdown;
