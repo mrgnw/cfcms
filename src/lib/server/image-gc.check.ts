@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -119,7 +119,7 @@ test('a malformed manifest fails the scan with a reason', async () => {
 	writeFileSync(join(blog, 'src/posts/images.json'), '{}\n');
 });
 
-test('files over the size limit are skipped and symlinks are not followed', async () => {
+test('files over the size limit and symlinks fail the scan', async () => {
 	const scanned = join(root, 'scan');
 	mkdirSync(scanned, { recursive: true });
 	writeFileSync(join(scanned, 'small.txt'), 'small');
@@ -130,9 +130,11 @@ test('files over the size limit are skipped and symlinks are not followed', asyn
 	writeFileSync(join(root, 'outside-dir/inner.txt'), reference(22));
 	symlinkSync(join(root, 'outside-dir'), join(scanned, 'linked-dir'));
 
-	const texts: string[] = [];
-	for await (const text of fileTexts(scanned, 10)) texts.push(text);
-	assert.deepEqual(texts, ['small']);
+	const scan = () => Array.fromAsync(fileTexts(scanned, 10));
+	await assert.rejects(scan, /symlink/);
+	unlinkSync(join(scanned, 'link.txt'));
+	unlinkSync(join(scanned, 'linked-dir'));
+	await assert.rejects(scan, /cannot be safely searched/);
 });
 
 test('more files than the cap fails the scan with a reason', async () => {

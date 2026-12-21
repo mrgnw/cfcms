@@ -90,6 +90,9 @@ export async function* fileTexts(directory: string, maxFiles: number): AsyncGene
 		if ((caught as NodeJS.ErrnoException).code === 'ENOENT') return;
 		throw caught;
 	}
+	if (entries.some((entry) => entry.isSymbolicLink())) {
+		throw new ImageGcError(`A symlink in ${directory} cannot be searched, so no image can be proven unused`);
+	}
 	const files = entries.filter((entry) => entry.isFile());
 	if (files.length > maxFiles) {
 		throw new ImageGcError(`More than ${maxFiles} files to search in ${directory}, so no image can be proven unused`);
@@ -97,7 +100,10 @@ export async function* fileTexts(directory: string, maxFiles: number): AsyncGene
 	for (const file of files) {
 		const path = join(file.parentPath, file.name);
 		try {
-			if ((await lstat(path)).size > MAX_SCAN_FILE_BYTES) continue;
+			const stat = await lstat(path);
+			if (!stat.isFile() || stat.size > MAX_SCAN_FILE_BYTES) {
+				throw new ImageGcError(`${path} cannot be safely searched, so no image can be proven unused`);
+			}
 			yield await readFile(path, 'utf8');
 		} catch (caught) {
 			if ((caught as NodeJS.ErrnoException).code !== 'ENOENT') throw caught;
