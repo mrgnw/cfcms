@@ -15,10 +15,45 @@ const localImageName = (url: string) => {
 	return imageExtension(name) ? name : null;
 };
 
-const htmlImageSource = /<img\b[^>]*?\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi;
+const htmlTag = /<(img|source)\b(?:"[^"]*"|'[^']*'|[^>"'])*>/gi;
+const htmlAttribute = /[\s/](src|srcset)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi;
 
-const htmlImageUrls = (html: string) =>
-	[...html.matchAll(htmlImageSource)].map((match) => match[1] ?? match[2] ?? match[3]);
+const namedEntities: Record<string, string> = {
+	sol: '/',
+	period: '.',
+	lowbar: '_',
+	amp: '&',
+	lt: '<',
+	gt: '>',
+	quot: '"',
+	apos: "'",
+	tab: '',
+	newline: ''
+};
+
+const decodeAttribute = (value: string) =>
+	value
+		.replace(/&(?:#(x[0-9a-f]+|[0-9]+);?|([a-z]+);)/gi, (entity, number: string | undefined, name: string | undefined) => {
+			if (name !== undefined) return namedEntities[name.toLowerCase()] ?? entity;
+			const code = number![0] === 'x' || number![0] === 'X' ? Number.parseInt(number!.slice(1), 16) : Number.parseInt(number!, 10);
+			return code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : entity;
+		})
+		.replace(/[\t\n\r]/g, '')
+		.trim();
+
+const srcsetUrls = (srcset: string) => srcset.split(',').map((candidate) => candidate.trim().split(/\s+/, 1)[0]);
+
+const htmlImageUrls = (html: string) => {
+	const urls: string[] = [];
+	for (const [tag] of html.matchAll(htmlTag)) {
+		for (const attribute of tag.matchAll(htmlAttribute)) {
+			const value = decodeAttribute(attribute[2] ?? attribute[3] ?? attribute[4]);
+			if (attribute[1].toLowerCase() === 'src') urls.push(value);
+			else urls.push(...srcsetUrls(value));
+		}
+	}
+	return urls;
+};
 
 export type ImageReferences = { markdown: string[]; html: string[] };
 
