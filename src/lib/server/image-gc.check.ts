@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,8 +18,10 @@ process.env.BLOG_CONTENT_BASE_DIR = blog;
 process.env.BLOG_CMS_DB = join(root, 'cms.db');
 
 const { appendRevision, upsertVersion, updatePublishedHash } = await import('./db.ts');
-const { deleteUnreferencedImages, findUnreferencedImages, databaseSource, referencedNames, selectUnreferenced, MAX_DELETE } =
-	await import('./image-gc.ts');
+const {
+	deleteUnreferencedImages, findUnreferencedImages, databaseSource, fileTexts, referencedNames, selectUnreferenced,
+	MAX_DELETE, MAX_SCAN_FILE_BYTES
+} = await import('./image-gc.ts');
 const { listImageRows, storeImage } = await import('./image-store.ts');
 const { outputKey, planOutputs, RECIPE_VERSION } = await import('./image-recipe.ts');
 const { createMemoryObjectStore } = await import('./object-store.ts');
@@ -98,6 +100,53 @@ test('a name kept by a revision, a version, a published revision or a file is no
 	assert.deepEqual(listed.map((image) => image.name), [nameOf(6)]);
 });
 
+test('a reference in any text file, or a manifest key, keeps the image', async () => {
+	writeFileSync(join(blog, 'content/notes.txt'), `scratch ${reference(11)}\n`);
+	mkdirSync(join(blog, 'content/nested/deeper'), { recursive: true });
+	writeFileSync(join(blog, 'content/nested/deeper/page.html'), `<img src="/img/${nameOf(12)}">`);
+	writeFileSync(join(blog, 'src/posts/data.json'), JSON.stringify({ hero: `/img/${nameOf(13)}` }));
+	writeFileSync(join(blog, 'src/posts/images.json'), JSON.stringify({ [nameOf(14)]: { width: 1 } }));
+	const source: GcSource = {
+		...databaseSource,
+		images: () => [11, 12, 13, 14, 15].map((seed) => row(seed, 100 * DAY))
+	};
+	assert.deepEqual((await findUnreferencedImages(now, source)).map((image) => image.name), [nameOf(15)]);
+});
+
+test('a malformed manifest fails the scan with a reason', async () => {
+	writeFileSync(join(blog, 'src/posts/images.json'), '{ broken');
+	await assert.rejects(findUnreferencedImages(now, databaseSource), /images\.json is not valid JSON/);
+	writeFileSync(join(blog, 'src/posts/images.json'), '{}\n');
+});
+
+test('files over the size limit are skipped and symlinks are not followed', async () => {
+	const scanned = join(root, 'scan');
+	mkdirSync(scanned, { recursive: true });
+	writeFileSync(join(scanned, 'small.txt'), 'small');
+	writeFileSync(join(scanned, 'big.txt'), Buffer.alloc(MAX_SCAN_FILE_BYTES + 1, 97));
+	writeFileSync(join(root, 'outside.txt'), reference(21));
+	symlinkSync(join(root, 'outside.txt'), join(scanned, 'link.txt'));
+	mkdirSync(join(root, 'outside-dir'), { recursive: true });
+	writeFileSync(join(root, 'outside-dir/inner.txt'), reference(22));
+	symlinkSync(join(root, 'outside-dir'), join(scanned, 'linked-dir'));
+
+	const texts: string[] = [];
+	for await (const text of fileTexts(scanned, 10)) texts.push(text);
+	assert.deepEqual(texts, ['small']);
+});
+
+test('more files than the cap fails the scan with a reason', async () => {
+	const crowded = join(root, 'crowded');
+	mkdirSync(crowded, { recursive: true });
+	for (const index of [1, 2, 3]) writeFileSync(join(crowded, `f${index}.txt`), 'x');
+	await assert.rejects(async () => {
+		for await (const text of fileTexts(crowded, 2)) assert.ok(text);
+	}, /More than 2 files to search/);
+	const texts: string[] = [];
+	for await (const text of fileTexts(crowded, 3)) texts.push(text);
+	assert.equal(texts.length, 3);
+});
+
 test('texts are read across page boundaries', async () => {
 	for (let index = 0; index < 1100; index += 1) {
 		appendRevision(`bulk-${index}.md`, 'title: B', index === 1099 ? reference(7) : 'text', `h-bulk-${index}`, 'site');
@@ -113,6 +162,7 @@ const fakeSource = (rows: ImageRow[], log: Log) => {
 	const source: GcSource = {
 		images: () => rows.slice(),
 		texts: () => (async function* () { yield* texts; })(),
+		isReferenced: (name) => texts.some((text) => text.includes(`/img/${name}`)),
 		deleteRow: (name) => {
 			log.push(`row ${name}`);
 			rows.splice(rows.findIndex((entry) => entry.name === name), 1);
@@ -221,18 +271,99 @@ test('a reference added between the dry run and the confirm keeps the image', as
 	assert.ok(masters.memory.objects.has(`masters/${nameOf(1)}`));
 });
 
+test('a reference added between two individual deletes keeps that image and deletes the others', async () => {
+	const log: Log = [];
+	const rows = [row(1, 90 * DAY), row(2, 90 * DAY), row(3, 90 * DAY)];
+	const { source, setTexts } = fakeSource(rows, log);
+	const racing: GcSource = {
+		...source,
+		deleteRow: (name) => {
+			source.deleteRow(name);
+			if (name === nameOf(1)) setTexts([`added meanwhile ${reference(2)}`]);
+		}
+	};
+	const derived = loggingStore(log, 'derived');
+	const masters = loggingStore(log, 'master');
+	await seed(derived.store, masters.store, 1, 2, 3);
+
+	const listed = (await findUnreferencedImages(now, racing)).map((image) => image.name);
+	assert.deepEqual(listed, [nameOf(1), nameOf(2), nameOf(3)]);
+	const result = await deleteUnreferencedImages(listed, { images: derived.store, masters: masters.store }, now, racing);
+
+	assert.deepEqual(result, { deleted: [nameOf(1), nameOf(3)], kept: [nameOf(2)], failed: [] });
+	assert.deepEqual(rows.map((entry) => entry.name), [nameOf(2)]);
+	assert.equal(derived.memory.objects.size, 3);
+	assert.deepEqual([...masters.memory.objects.keys()], [`masters/${nameOf(2)}`]);
+});
+
+test('a reference that appears while the remote copies are deleted keeps the row', async () => {
+	const log: Log = [];
+	const rows = [row(1, 90 * DAY)];
+	const { source, setTexts } = fakeSource(rows, log);
+	const derived = loggingStore(log, 'derived');
+	const masters = createMemoryObjectStore();
+	const slowMasters: ObjectStore = {
+		...masters,
+		list: (prefix) => masters.list(prefix),
+		putIfAbsent: (key, bytes, type) => masters.putIfAbsent(key, bytes, type),
+		delete: async (key) => {
+			setTexts([reference(1)]);
+			await masters.delete(key);
+		}
+	};
+	await seed(derived.store, slowMasters, 1);
+
+	const result = await deleteUnreferencedImages([nameOf(1)], { images: derived.store, masters: slowMasters }, now, source);
+
+	assert.deepEqual(result, { deleted: [], kept: [nameOf(1)], failed: [] });
+	assert.equal(rows.length, 1);
+});
+
+test('the database source sees a reference saved after the scan, by exact name token only', async () => {
+	const name = nameOf(0x51);
+	assert.equal(databaseSource.isReferenced(name), false);
+	appendRevision('late-a.md', 'title: L', `/img/${name}x and /img/${hex(0x51)}.jpg`, 'h-late-a', 'site');
+	assert.equal(databaseSource.isReferenced(name), false);
+	appendRevision('late-b.md', 'title: L', reference(0x51), 'h-late-b', 'site');
+	assert.equal(databaseSource.isReferenced(name), true);
+	upsertVersion({
+		path: 'late-c.md', writer: 'llm', sessionId: 'sess', baseHash: 'h-late-c', frontmatter: 'title: C', body: reference(0x52)
+	});
+	assert.equal(databaseSource.isReferenced(nameOf(0x52)), true);
+});
+
 test('a name that was never listed, or is too new, is kept', async () => {
 	const log: Log = [];
 	const rows = [row(1, 10 * DAY)];
 	const { source } = fakeSource(rows, log);
-	const result = await deleteUnreferencedImages([nameOf(1), nameOf(99)], { images: null, masters: null }, now, source);
+	const stores: GcStores = { images: createMemoryObjectStore(), masters: createMemoryObjectStore() };
+	const result = await deleteUnreferencedImages([nameOf(1), nameOf(99)], stores, now, source);
 	assert.deepEqual(result, { deleted: [], kept: [nameOf(1), nameOf(99)], failed: [] });
 	assert.equal(rows.length, 1);
 });
 
+test('delete refuses, and touches nothing, when image storage is not set up', async () => {
+	const log: Log = [];
+	const rows = [row(1, 90 * DAY)];
+	const { source } = fakeSource(rows, log);
+	const stores: GcStores[] = [
+		{ images: null, masters: null },
+		{ images: createMemoryObjectStore(), masters: null },
+		{ images: null, masters: createMemoryObjectStore() }
+	];
+	for (const unready of stores) {
+		await assert.rejects(
+			deleteUnreferencedImages([nameOf(1)], unready, now, source),
+			/Image storage is not set up, so unused images can't be cleaned up yet\./
+		);
+	}
+	assert.equal(rows.length, 1);
+	assert.deepEqual(log, []);
+});
+
 test('delete refuses a list over the cap', async () => {
 	const names = Array.from({ length: MAX_DELETE + 1 }, (_, index) => nameOf(index));
-	await assert.rejects(deleteUnreferencedImages(names, { images: null, masters: null }, now), /Too many images/);
+	await assert.rejects(deleteUnreferencedImages(names, { images: createMemoryObjectStore(), masters: createMemoryObjectStore() }, now), /Too many images/);
 });
 
 test('real store: an old unreferenced image is removed from images.db and both buckets', async () => {

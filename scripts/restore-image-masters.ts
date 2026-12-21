@@ -8,6 +8,9 @@ if (!config) {
 }
 
 const report = await restoreMasters(createR2ObjectStore(config, config.mastersBucket));
-console.log(`restored ${report.restored}, skipped ${report.skipped}, failed ${report.failed.length}`);
+console.log(
+	`restored ${report.restored}, skipped ${report.skipped}, conflicts ${report.conflicts.length}, failed ${report.failed.length}`
+);
+for (const name of report.conflicts) console.error(`${name}: another image row already has the same upload hash`);
 for (const { name, reason } of report.failed) console.error(`${name}: ${reason}`);
-process.exit(report.failed.length ? 1 : 0);
+process.exit(report.failed.length || report.conflicts.length ? 1 : 0);

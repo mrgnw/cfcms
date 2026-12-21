@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { readdir, readFile } from 'node:fs/promises';
+import { lstat, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { pageStoredTexts } from './db';
+import { pageStoredTexts, storedTextsContaining } from './db';
 import { RECIPE_VERSION } from './image-recipe';
 import { deleteImageRow, listImageRows, type ImageRow } from './image-store';
 import { createR2ObjectStore, loadObjectStoreConfig, type ObjectStore } from './object-store';
@@ -11,9 +11,12 @@ export const MIN_AGE_DAYS = 30;
 export const MAX_TEXTS = 200_000;
 export const MAX_DELETE = 2_000;
 const PAGE_SIZE = 500;
+const MAX_CANDIDATE_TEXTS = 500;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const NAME_TOKEN = /\/img\/([0-9a-f]{16}\.[a-z0-9]+)(?![A-Za-z0-9_-])/g;
-const TEXT_FILE = /\.(md|svx)$/;
+export const MAX_SCAN_FILES = 50_000;
+export const MAX_SCAN_FILE_BYTES = 5 * 1024 * 1024;
+const MANIFEST_NAME = 'images.json';
 
 export class ImageGcError extends Error {
 	constructor(message: string) {
@@ -22,13 +25,18 @@ export class ImageGcError extends Error {
 	}
 }
 
+export const STORAGE_NOT_SET_UP = "Image storage is not set up, so unused images can't be cleaned up yet.";
+
 export type UnusedImage = { name: string; bytes: number; createdAt: string; ageDays: number };
 
 export type GcStores = { images: ObjectStore | null; masters: ObjectStore | null };
 
+type ReadyStores = { images: ObjectStore; masters: ObjectStore };
+
 export type GcSource = {
 	images(): ImageRow[];
 	texts(): AsyncIterable<string>;
+	isReferenced(name: string): boolean;
 	deleteRow(name: string): void;
 };
 
@@ -74,34 +82,66 @@ async function* storedTexts(): AsyncGenerator<string> {
 	}
 }
 
-async function* fileTexts(directory: string): AsyncGenerator<string> {
-	let entries: string[];
+export async function* fileTexts(directory: string, maxFiles: number): AsyncGenerator<string> {
+	let entries;
 	try {
-		entries = await readdir(directory, { recursive: true });
+		entries = await readdir(directory, { recursive: true, withFileTypes: true });
 	} catch (caught) {
 		if ((caught as NodeJS.ErrnoException).code === 'ENOENT') return;
 		throw caught;
 	}
-	for (const entry of entries.filter((name) => TEXT_FILE.test(name))) {
+	const files = entries.filter((entry) => entry.isFile());
+	if (files.length > maxFiles) {
+		throw new ImageGcError(`More than ${maxFiles} files to search in ${directory}, so no image can be proven unused`);
+	}
+	for (const file of files) {
+		const path = join(file.parentPath, file.name);
 		try {
-			yield await readFile(join(directory, entry), 'utf8');
+			if ((await lstat(path)).size > MAX_SCAN_FILE_BYTES) continue;
+			yield await readFile(path, 'utf8');
 		} catch (caught) {
-			if ((caught as NodeJS.ErrnoException).code !== 'ENOENT' && (caught as NodeJS.ErrnoException).code !== 'EISDIR') {
-				throw caught;
-			}
+			if ((caught as NodeJS.ErrnoException).code !== 'ENOENT') throw caught;
 		}
 	}
 }
 
+async function* manifestTexts(): AsyncGenerator<string> {
+	let raw: string;
+	try {
+		raw = await readFile(join(svxDirectory, MANIFEST_NAME), 'utf8');
+	} catch (caught) {
+		if ((caught as NodeJS.ErrnoException).code === 'ENOENT') return;
+		throw caught;
+	}
+	let manifest: unknown;
+	try {
+		manifest = JSON.parse(raw);
+	} catch {
+		throw new ImageGcError(`${MANIFEST_NAME} is not valid JSON, so no image can be proven unused`);
+	}
+	if (typeof manifest !== 'object' || manifest === null || Array.isArray(manifest)) {
+		throw new ImageGcError(`${MANIFEST_NAME} is not an object, so no image can be proven unused`);
+	}
+	for (const name of Object.keys(manifest)) yield `/img/${name}`;
+}
+
 async function* everyText(): AsyncGenerator<string> {
 	yield* storedTexts();
-	yield* fileTexts(contentDirectory);
-	yield* fileTexts(svxDirectory);
+	yield* fileTexts(contentDirectory, MAX_SCAN_FILES);
+	yield* fileTexts(svxDirectory, MAX_SCAN_FILES);
+	yield* manifestTexts();
 }
+
+const storedTextMentions = (name: string): boolean => {
+	const candidates = storedTextsContaining(`/img/${name}`, MAX_CANDIDATE_TEXTS);
+	if (candidates.length >= MAX_CANDIDATE_TEXTS) return true;
+	return candidates.some((text) => [...text.matchAll(NAME_TOKEN)].some((match) => match[1] === name));
+};
 
 export const databaseSource: GcSource = {
 	images: listImageRows,
 	texts: everyText,
+	isReferenced: storedTextMentions,
 	deleteRow: deleteImageRow
 };
 
@@ -112,6 +152,10 @@ export const defaultGcStores = (): GcStores => {
 		images: createR2ObjectStore(config, config.imageBucket),
 		masters: createR2ObjectStore(config, config.mastersBucket)
 	};
+};
+
+export const assertStoresConfigured: (stores: GcStores) => asserts stores is ReadyStores = (stores) => {
+	if (!stores.images || !stores.masters) throw new ImageGcError(STORAGE_NOT_SET_UP);
 };
 
 export const findUnreferencedImages = async (
@@ -127,10 +171,17 @@ const deleteDerived = async (store: ObjectStore, name: string) => {
 	}
 };
 
-const deleteOne = async (name: string, stores: GcStores, source: GcSource) => {
-	if (stores.images) await deleteDerived(stores.images, name);
-	if (stores.masters) await stores.masters.delete(`masters/${name}`);
+const deleteOne = async (
+	name: string,
+	stores: ReadyStores,
+	source: GcSource
+): Promise<'deleted' | 'kept'> => {
+	if (source.isReferenced(name)) return 'kept';
+	await deleteDerived(stores.images, name);
+	await stores.masters.delete(`masters/${name}`);
+	if (source.isReferenced(name)) return 'kept';
 	source.deleteRow(name);
+	return 'deleted';
 };
 
 export const deleteUnreferencedImages = async (
@@ -139,6 +190,7 @@ export const deleteUnreferencedImages = async (
 	now: Date = new Date(),
 	source: GcSource = databaseSource
 ): Promise<GcResult> => {
+	assertStoresConfigured(stores);
 	if (names.length > MAX_DELETE) throw new ImageGcError(`Too many images in one clean-up (limit ${MAX_DELETE})`);
 	const stillUnused = new Set((await findUnreferencedImages(now, source)).map((image) => image.name));
 	const result: GcResult = { deleted: [], kept: [], failed: [] };
@@ -148,8 +200,8 @@ export const deleteUnreferencedImages = async (
 			continue;
 		}
 		try {
-			await deleteOne(name, stores, source);
-			result.deleted.push(name);
+			if ((await deleteOne(name, stores, source)) === 'deleted') result.deleted.push(name);
+			else result.kept.push(name);
 		} catch (caught) {
 			result.failed.push({ name, reason: caught instanceof Error ? caught.message : String(caught) });
 		}

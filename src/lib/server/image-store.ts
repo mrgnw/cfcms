@@ -147,21 +147,23 @@ export const getImageMeta = (name: string): ImageMeta | null => {
 export const listImageNames = () =>
 	(db().prepare('SELECT name FROM images ORDER BY created_at, name').all() as Row[]).map((row) => String(row.name));
 
-export const restoreMaster = async (name: string, data: Buffer) => {
+export type RestoreOutcome = 'restored' | 'exists' | 'conflict';
+
+export const restoreMaster = async (name: string, data: Buffer): Promise<RestoreOutcome> => {
 	const extension = imageExtension(name);
 	assert.ok(extension, 'restored name is a valid image name');
-	if (db().prepare('SELECT 1 AS present FROM images WHERE name = ?').get(name)) return false;
+	if (db().prepare('SELECT 1 AS present FROM images WHERE name = ?').get(name)) return 'exists';
 	const probe = await probeImage(data, extension);
 	const digest = createHash('sha256').update(data).digest('hex');
 	const uploadSha256 = name.slice(0, 16) + digest.slice(16);
-	db().prepare(`INSERT OR IGNORE INTO images
+	const inserted = db().prepare(`INSERT OR IGNORE INTO images
 		(name, upload_sha256, upload_format, upload_bytes, format, bytes, width, height, frames, has_alpha,
 			created_at, data)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
 		name, uploadSha256, extension, data.length, extension, data.length,
 		probe.width, probe.height, probe.frames, probe.hasAlpha ? 1 : 0, new Date().toISOString(), data
 	);
-	return true;
+	return inserted.changes === 0 ? 'conflict' : 'restored';
 };
 
 export type ImageRow = { name: string; bytes: number; createdAt: string };

@@ -56,7 +56,8 @@
 	<h3>Clean up unused images</h3>
 	<p class="hint">
 		Finds images that no post, draft or saved version uses and that were added over 30 days ago. Nothing is removed
-		until you confirm the list.
+		until you confirm the list. Image storage must be set up, because removing an image also removes its stored
+		copies.
 	</p>
 
 	{#if error}

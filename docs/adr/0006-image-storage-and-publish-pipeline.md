@@ -225,6 +225,7 @@ Before the existing snapshot, render, build, commit and push:
 - The Markdown twin that the blog serves keeps `/img/<name>`, which does not resolve on the blog. A redirect can be added if a reader needs it.
 - Images reach the public bucket at publish, not at upload. A draft's images are not public.
 - ADR 0003 stores Bluesky images in the checkout. It should store them through the same upload function; that change is not decided here.
+- Clean-up re-checks the saved texts for each image just before its remote copies are deleted and again just before its row is deleted, but `images.db` and the main database are separate files, so a reference saved in the instant between the last check and the row delete can still lose its image; files edited outside the CMS are read only at the start of the run.
 - For #22: a stored post's asset references are its manifest entries, and the images are already in Cloudflare storage. Both publish targets use the same image URLs.
 
 ## Cost and limits for 200 posts with 3 images each

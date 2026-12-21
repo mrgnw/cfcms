@@ -731,6 +731,19 @@ export const pageStoredTexts = (table: 'revisions' | 'versions', after: number, 
 	return { texts: rows.map((row) => `${row.frontmatter}\n${row.body}`), last: rows.at(-1)?.id ?? after };
 };
 
+export const storedTextsContaining = (needle: string, limitPerTable: number): string[] => {
+	assert.ok(needle.length > 0 && limitPerTable > 0);
+	return (['revisions', 'versions'] as const).flatMap((table) =>
+		(
+			db()
+				.prepare(
+					`SELECT frontmatter, body FROM ${table} WHERE instr(frontmatter, ?) > 0 OR instr(body, ?) > 0 LIMIT ?`
+				)
+				.all(needle, needle, limitPerTable) as { frontmatter: string; body: string }[]
+		).map((row) => `${row.frontmatter}\n${row.body}`)
+	);
+};
+
 export const getRevision = (path: string, rev: number): { hash: string; frontmatter: string; body: string } | null => {
 	const row = db()
 		.prepare('SELECT hash, frontmatter, body FROM revisions WHERE path = ? AND rev = ?')
