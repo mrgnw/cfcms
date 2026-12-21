@@ -134,3 +134,17 @@ export const getImageMeta = (name: string): ImageMeta | null => {
 		format: String(row.format)
 	};
 };
+
+export type ImageRow = { name: string; bytes: number; createdAt: string };
+
+export const listImageRows = (): ImageRow[] =>
+	(db().prepare('SELECT name, bytes, created_at FROM images ORDER BY created_at, name').all() as Row[]).map((row) => ({
+		name: String(row.name),
+		bytes: Number(row.bytes),
+		createdAt: String(row.created_at)
+	}));
+
+export const deleteImageRow = (name: string) => {
+	assert.ok(imageExtension(name), 'image name is valid');
+	db().prepare('DELETE FROM images WHERE name = ?').run(name);
+};
