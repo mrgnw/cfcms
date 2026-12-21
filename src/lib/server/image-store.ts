@@ -119,3 +119,18 @@ export const missingImages = (names: Iterable<string>) => {
 	const statement = db().prepare('SELECT 1 AS present FROM images WHERE name = ?');
 	return [...names].filter((name) => !statement.get(name));
 };
+
+export type ImageMeta = { width: number; height: number; frames: number; hasAlpha: boolean; format: string };
+
+export const getImageMeta = (name: string): ImageMeta | null => {
+	const row = db().prepare('SELECT width, height, frames, has_alpha, format FROM images WHERE name = ?')
+		.get(name) as Row | undefined;
+	if (!row) return null;
+	return {
+		width: Number(row.width),
+		height: Number(row.height),
+		frames: Number(row.frames),
+		hasAlpha: Number(row.has_alpha) === 1,
+		format: String(row.format)
+	};
+};
