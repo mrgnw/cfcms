@@ -59,3 +59,62 @@ test('raw HTML img tags are reported separately and never count as Markdown refe
 	]);
 	assert.deepEqual(extractImageReferences(body), ['9999999999999999.png']);
 });
+
+test('raw HTML sources written with entities, srcset or picture are still reported', () => {
+	const body = [
+		'<img src="&#47;img/aaaaaaaaaaaaaaaa.png">',
+		'',
+		'<img src="&#x2F;img&#x2f;bbbbbbbbbbbbbbbb.jpg">',
+		'',
+		'<img src="&sol;img&sol;cccccccccccccccc.gif">',
+		'',
+		'<figure><img src=&#47;img/dddddddddddddddd.webp></figure>',
+		'',
+		'<img src="/img/eeeeeeeeeeeeeeee&period;avif">',
+		'',
+		'<img alt="a > b" src="/img/ffffffffffffffff.png">',
+		'',
+		'<picture>',
+		'<source srcset="/img/1010101010101010.avif 1x, /img/2020202020202020.webp 2x" type="image/avif">',
+		'<source srcset=&#47;img/3030303030303030.png>',
+		'<img src="https://example.test/fallback.png">',
+		'</picture>',
+		'',
+		'<IMG SRC="/img/4040404040404040.png">',
+		'',
+		'<img srcset="/img/5050505050505050.jpg 2x">'
+	].join('\n');
+	assert.deepEqual(scanImageReferences(body).html.sort(), [
+		'1010101010101010.avif',
+		'2020202020202020.webp',
+		'3030303030303030.png',
+		'4040404040404040.png',
+		'5050505050505050.jpg',
+		'aaaaaaaaaaaaaaaa.png',
+		'bbbbbbbbbbbbbbbb.jpg',
+		'cccccccccccccccc.gif',
+		'dddddddddddddddd.webp',
+		'eeeeeeeeeeeeeeee.avif',
+		'ffffffffffffffff.png'
+	]);
+	assert.deepEqual(scanImageReferences(body).markdown, []);
+});
+
+test('entity-encoded or srcset HTML references in code and non-image tags are ignored', () => {
+	const body = [
+		'`<img src="&#47;img/aaaaaaaaaaaaaaaa.png">`',
+		'',
+		'```html',
+		'<picture><source srcset="/img/bbbbbbbbbbbbbbbb.avif"></picture>',
+		'```',
+		'',
+		'<img src="&#47;img/../aaaaaaaaaaaaaaaa.png">',
+		'',
+		'<img src="&#xD800;img/aaaaaaaaaaaaaaaa.png">',
+		'',
+		'<a href="/img/cccccccccccccccc.png">link</a>',
+		'',
+		'<source srcset="https://example.test/img/dddddddddddddddd.png 1x">'
+	].join('\n');
+	assert.deepEqual(scanImageReferences(body), { markdown: [], html: [] });
+});

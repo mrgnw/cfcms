@@ -16,7 +16,7 @@ process.env.BLOG_CONTENT_BASE_DIR = join(root, 'blog');
 process.env.BLOG_CMS_DB = join(root, 'cms.db');
 const imageDatabase = join(root, 'images.db');
 
-const { chooseMaster } = await import('./image-master.ts');
+const { chooseMaster, createEncodeQueue } = await import('./image-master.ts');
 const { ImageRejected } = await import('./images.ts');
 const { getImage, storeImage } = await import('./image-store.ts');
 
@@ -196,4 +196,52 @@ test('a real HEIC decodes through the system sips', async (context) => {
 	const name = await storeImage(await readFile(target), 'heic');
 	assert.equal(rowFor(name)?.format, 'avif');
 	assert.deepEqual([rowFor(name)?.width, rowFor(name)?.height], [800, 500]);
+});
+
+const gate = () => {
+	let open!: () => void;
+	const opened = new Promise<void>((resolve) => (open = resolve));
+	return { open, opened };
+};
+
+test('the encode queue holds one encode and three waiting, and fails a fifth upload fast with a 503', async () => {
+	const enqueue = createEncodeQueue(3);
+	const gates = Array.from({ length: 4 }, gate);
+	const started: number[] = [];
+	const tasks = gates.map((held, index) =>
+		enqueue(async () => {
+			started.push(index);
+			await held.opened;
+			return index;
+		})
+	);
+	await assert.rejects(enqueue(async () => 99), (caught) =>
+		caught instanceof ImageRejected &&
+		caught.status === 503 &&
+		caught.message === 'Too many images are being processed. Try again in a moment.');
+	assert.deepEqual(started, [0]);
+	for (const held of gates) held.open();
+	assert.deepEqual(await Promise.all(tasks), [0, 1, 2, 3]);
+	assert.deepEqual(started, [0, 1, 2, 3]);
+	assert.equal(await enqueue(async () => 'again'), 'again');
+});
+
+test('the encode queue keeps running after a failed or timed-out encode and frees its slots', async () => {
+	const enqueue = createEncodeQueue(3);
+	const timedOut = new ImageRejected(503, 'Image encode took more than 60 seconds');
+	const results = await Promise.allSettled([
+		enqueue(async () => {
+			throw new Error('encoder crashed');
+		}),
+		enqueue(async () => {
+			throw timedOut;
+		}),
+		enqueue(async () => 'third'),
+		enqueue(async () => 'fourth')
+	]);
+	assert.deepEqual(results.map((result) => result.status), ['rejected', 'rejected', 'fulfilled', 'fulfilled']);
+	assert.equal((results[1] as PromiseRejectedResult).reason, timedOut);
+	for (let round = 0; round < 3; round += 1) {
+		assert.deepEqual(await Promise.all([1, 2, 3, 4].map((n) => enqueue(async () => n))), [1, 2, 3, 4]);
+	}
 });
