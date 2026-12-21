@@ -282,6 +282,73 @@ test('R2 retries a dropped connection', async () => {
 	);
 });
 
+function dropMidBody(request: IncomingMessage, response: ServerResponse, status: number): void {
+	response.writeHead(status, { 'content-length': 10_000 });
+	response.write('<?xml version="1.0"?>', () => request.socket.destroy());
+}
+
+test('R2 retries a connection dropped while reading a list body', async () => {
+	let calls = 0;
+	await withFakeS3(
+		(request, response) => {
+			if (++calls < 3) return dropMidBody(request, response, 200);
+			response.end(listingXml(['r1/a/560.avif'], null));
+		},
+		async (config) => {
+			const keys = await createR2ObjectStore(config, config.imageBucket, FAST).list('r1/');
+			assert.deepEqual(keys, new Set(['r1/a/560.avif']));
+			assert.equal(calls, 3);
+		}
+	);
+});
+
+test('R2 gives up after 3 attempts when every list body drops', async () => {
+	let calls = 0;
+	await withFakeS3(
+		(request, response) => {
+			calls++;
+			dropMidBody(request, response, 200);
+		},
+		async (config) => {
+			await assert.rejects(
+				createR2ObjectStore(config, config.imageBucket, FAST).list('r1/'),
+				(error: Error) => /network error UND_ERR_SOCKET after 3 attempts/.test(error.message) && !error.message.includes(SECRET)
+			);
+			assert.equal(calls, 3);
+		}
+	);
+});
+
+test('R2 does not retry a 403 whose body drops', async () => {
+	let calls = 0;
+	await withFakeS3(
+		(request, response) => {
+			calls++;
+			dropMidBody(request, response, 403);
+		},
+		async (config) => {
+			await assert.rejects(createR2ObjectStore(config, config.imageBucket, FAST).list('r1/'), /list images\/r1\/ failed: HTTP 403$/);
+			assert.equal(calls, 1);
+		}
+	);
+});
+
+test('R2 retries a get whose body drops, and a 503 whose body drops', async () => {
+	let calls = 0;
+	await withFakeS3(
+		(request, response) => {
+			if (++calls === 1) return dropMidBody(request, response, 200);
+			if (calls === 2) return dropMidBody(request, response, 503);
+			response.end(Buffer.from([9]));
+		},
+		async (config) => {
+			const store = createR2ObjectStore(config, config.mastersBucket, FAST);
+			assert.deepEqual([...(await store.get('masters/a.png'))!], [9]);
+			assert.equal(calls, 3);
+		}
+	);
+});
+
 test('R2 sends one request at a time', async () => {
 	let active = 0;
 	let peak = 0;

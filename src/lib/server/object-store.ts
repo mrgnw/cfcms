@@ -134,10 +134,10 @@ export function createR2ObjectStore(
 		return result;
 	}
 
-	async function attempt(url: string, init: RequestInit, what: string): Promise<Response> {
+	async function attempt(url: string, init: RequestInit, what: string): Promise<Reply> {
 		for (let n = 1; ; n++) {
 			const failure = await tryOnce(url, init, what);
-			if (failure.response) return failure.response;
+			if (failure.reply) return failure.reply;
 			if (n >= limits.maxAttempts) throw new ObjectStoreError(`${failure.reason} after ${n} attempts`);
 			await new Promise((resolve) => setTimeout(resolve, limits.backoffMs * n));
 		}
@@ -147,19 +147,19 @@ export function createR2ObjectStore(
 		url: string,
 		init: RequestInit,
 		what: string
-	): Promise<{ response: Response; reason?: never } | { response?: never; reason: string }> {
-		let response: Response;
+	): Promise<{ reply: Reply; reason?: never } | { reply?: never; reason: string }> {
+		let reply: Reply;
 		try {
-			response = await client.fetch(url, { ...init, signal: AbortSignal.timeout(limits.requestTimeoutMs) });
+			const response = await client.fetch(url, { ...init, signal: AbortSignal.timeout(limits.requestTimeoutMs) });
+			reply = { status: response.status, bytes: await readBody(response) };
 		} catch (error) {
 			return { reason: `${what} failed: ${describeNetworkError(error, limits.requestTimeoutMs)}` };
 		}
-		if (response.status < 500) return { response };
-		const code = errorCode(await response.text().catch(() => ''));
-		return { reason: `${what} failed: HTTP ${response.status}${code}` };
+		if (reply.status < 500) return { reply };
+		return { reason: `${what} failed: HTTP ${reply.status}${errorCode(replyText(reply))}` };
 	}
 
-	async function listPage(prefix: string, token: string | null): Promise<Response> {
+	async function listPage(prefix: string, token: string | null): Promise<Reply> {
 		const url = new URL(bucketUrl);
 		url.searchParams.set('list-type', '2');
 		url.searchParams.set('prefix', prefix);
@@ -171,10 +171,10 @@ export function createR2ObjectStore(
 		const keys = new Set<string>();
 		let token: string | null = null;
 		for (let page = 1; page <= limits.maxListPages; page++) {
-			const response = await listPage(prefix, token);
-			const body = await response.text();
-			if (!response.ok) {
-				throw new ObjectStoreError(`list ${bucket}/${prefix} failed: HTTP ${response.status}${errorCode(body)}`);
+			const reply = await listPage(prefix, token);
+			const body = replyText(reply);
+			if (!isOk(reply)) {
+				throw new ObjectStoreError(`list ${bucket}/${prefix} failed: HTTP ${reply.status}${errorCode(body)}`);
 			}
 			for (const match of body.matchAll(/<Key>([^<]*)<\/Key>/g)) keys.add(decodeXml(match[1]));
 			const next = /<NextContinuationToken>([^<]*)<\/NextContinuationToken>/.exec(body);
@@ -202,9 +202,10 @@ export function createR2ObjectStore(
 			},
 			`put ${bucket}/${key}`
 		);
-		const body = await response.text();
 		if (response.status === 412) return 'exists';
-		if (!response.ok) throw new ObjectStoreError(`put ${bucket}/${key} failed: HTTP ${response.status}${errorCode(body)}`);
+		if (!isOk(response)) {
+			throw new ObjectStoreError(`put ${bucket}/${key} failed: HTTP ${response.status}${errorCode(replyText(response))}`);
+		}
 		return 'created';
 	}
 
@@ -212,18 +213,17 @@ export function createR2ObjectStore(
 		const url = `${bucketUrl}/${key.split('/').map(encodeURIComponent).join('/')}`;
 		const response = await attempt(url, { method: 'GET' }, `get ${bucket}/${key}`);
 		if (response.status === 404) return null;
-		if (!response.ok) {
-			throw new ObjectStoreError(`get ${bucket}/${key} failed: HTTP ${response.status}${errorCode(await response.text())}`);
+		if (!isOk(response)) {
+			throw new ObjectStoreError(`get ${bucket}/${key} failed: HTTP ${response.status}${errorCode(replyText(response))}`);
 		}
-		return new Uint8Array(await response.arrayBuffer());
+		return response.bytes;
 	}
 
 	async function remove(key: string): Promise<void> {
 		const url = `${bucketUrl}/${key.split('/').map(encodeURIComponent).join('/')}`;
 		const response = await attempt(url, { method: 'DELETE' }, `delete ${bucket}/${key}`);
-		const body = await response.text();
-		if (response.ok || response.status === 404) return;
-		throw new ObjectStoreError(`delete ${bucket}/${key} failed: HTTP ${response.status}${errorCode(body)}`);
+		if (isOk(response) || response.status === 404) return;
+		throw new ObjectStoreError(`delete ${bucket}/${key} failed: HTTP ${response.status}${errorCode(replyText(response))}`);
 	}
 
 	return {
@@ -232,6 +232,25 @@ export function createR2ObjectStore(
 		putIfAbsent: (key, bytes, contentType) => serial(() => put(key, bytes, contentType)),
 		delete: (key) => serial(() => remove(key))
 	};
+}
+
+type Reply = { status: number; bytes: Uint8Array };
+
+function isOk(reply: Reply): boolean {
+	return reply.status >= 200 && reply.status < 300;
+}
+
+function replyText(reply: Reply): string {
+	return new TextDecoder().decode(reply.bytes);
+}
+
+async function readBody(response: Response): Promise<Uint8Array> {
+	try {
+		return new Uint8Array(await response.arrayBuffer());
+	} catch (error) {
+		if (response.status >= 400 && response.status < 500) return new Uint8Array();
+		throw error;
+	}
 }
 
 function describeNetworkError(error: unknown, timeoutMs: number): string {
