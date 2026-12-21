@@ -127,6 +127,9 @@ importers:
       '@voithos-labs/aragonite-slash-commands':
         specifier: 0.11.5
         version: 0.11.5(@voithos-labs/aragonite@0.11.5(patch_hash=74c34ab65da6fd3f9d0b1533d5cf874bbbe8267920f352c875091f6a4ea217f5)(svelte@5.59.2))(svelte@5.59.2)
+      mdast-util-from-markdown:
+        specifier: 2.0.3
+        version: 2.0.3
       pele:
         specifier: ^1.6.0
         version: 1.6.0
