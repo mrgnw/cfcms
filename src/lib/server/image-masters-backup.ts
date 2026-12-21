@@ -101,7 +101,12 @@ const mastersBackupIsDue = () => {
 let running: Promise<void> | null = null;
 
 export const maybeBackupMasters = () => {
-	if (running || !mastersBackupIsDue()) return;
+	try {
+		if (running || !mastersBackupIsDue()) return;
+	} catch (caught) {
+		console.error('image masters backup failed', caught);
+		return;
+	}
 	running = runMastersBackup()
 		.then(() => undefined, (caught) => console.error('image masters backup failed', caught))
 		.finally(() => {
