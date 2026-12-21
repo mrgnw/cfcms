@@ -22,13 +22,28 @@ const defaultSipsPath = '/usr/bin/sips';
 const keptAsUploaded = (probe: ImageProbe, format: ImageExtension) =>
 	probe.frames > 1 || format === 'avif' || probe.gainMap || probe.width * probe.height > maxMasterPixels;
 
-let encodeQueue: Promise<unknown> = Promise.resolve();
+const maxWaitingEncodes = 3;
 
-const serialized = <T>(task: () => Promise<T>): Promise<T> => {
-	const result = encodeQueue.then(task, task);
-	encodeQueue = result.catch(() => undefined);
-	return result;
+export const createEncodeQueue = (maxWaiting: number) => {
+	let tail: Promise<void> = Promise.resolve();
+	let pending = 0;
+	return <T>(task: () => Promise<T>): Promise<T> => {
+		if (pending > maxWaiting) {
+			return Promise.reject(new ImageRejected(503, 'Too many images are being processed. Try again in a moment.'));
+		}
+		pending += 1;
+		const result = tail.then(task);
+		tail = result.then(
+			() => undefined,
+			() => undefined
+		);
+		return result.finally(() => {
+			pending -= 1;
+		});
+	};
 };
+
+const serialized = createEncodeQueue(maxWaitingEncodes);
 
 const encodeAvif = (source: Buffer) =>
 	serialized(async () => {
