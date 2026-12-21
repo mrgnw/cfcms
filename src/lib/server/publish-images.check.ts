@@ -229,7 +229,7 @@ test('a live post whose image is gone blocks the next publish, not only staged p
 	connection.exec('DELETE FROM images');
 	connection.close();
 	const next = await stagedPost('Next', 'No images here.');
-	await failsBeforeBuild(/^Missing image \/img\/[0-9a-f]{16}\.png referenced by .+\.md$/, next.path, {
+	await failsBeforeBuild(/^Missing image \/img\/[0-9a-f]{16}\.(png|avif) referenced by .+\.md$/, next.path, {
 		imageTarget: target()
 	});
 });
