@@ -20,7 +20,7 @@ if (missing.length) {
 }
 
 const config = loadObjectStoreConfig(
-	Object.fromEntries(required.map((name) => [name, process.env[name]]))
+	Object.fromEntries([...required, 'R2_MASTERS_JURISDICTION'].map((name) => [name, process.env[name]]))
 );
 if (!config) {
 	console.error('FAIL config invalid');
@@ -32,8 +32,6 @@ function pass(label: string): void {
 }
 
 function fail(label: string): never {
-	console.error(`FAIL ${label}`);
-	process.exitCode = 1;
 	throw new Error(label);
 }
 
@@ -80,6 +78,7 @@ async function runBucket(bucket: string, checkPublic: boolean): Promise<void> {
 try {
 	await runBucket(config.imageBucket, true);
 	await runBucket(config.mastersBucket, false);
-} catch {
+} catch (caught) {
+	console.error(`FAIL ${caught instanceof Error ? caught.message : String(caught)}`);
 	process.exitCode = 1;
 }
