@@ -5,6 +5,7 @@ import { parseFrontmatter } from '#lib/frontmatter.js';
 import { renderSvx, svxSlug } from '#lib/svx.js';
 import { isPending, statusOf } from '#lib/types.js';
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdir, readdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { backupLockedCheckout } from './backup';
@@ -17,6 +18,9 @@ import {
 import { recordPublishedState } from './deploy-state';
 import { commitPaths, getCurrentBranch, getHeadCommit, pushContent, retainPushCommit } from './git';
 import { contentBaseDirectory, svxDirectory } from './paths';
+import {
+	defaultImageTarget, prepareImageManifest, renderManifest, type ImageTarget
+} from './publish-images';
 import { snapshotPublishTree } from './publish-snapshot';
 import {
 	assertPendingPublishTip, getPendingPublishPush, reconcilePublishedPush, setPendingPublishPush
@@ -27,6 +31,7 @@ import {
 } from './publish-protection';
 
 const svxGitDirectory = 'src/posts';
+const imageManifestName = 'images.json';
 // The blog build vendors icons used by posts here on first use (remark-icons.js in the blog repo).
 const iconGitDirectory = 'src/lib/icons';
 
@@ -149,6 +154,12 @@ const renderSvxDirectory = async (entries: LiveEntry[]) => {
 	}
 };
 
+const writeImageManifest = async (manifest: Awaited<ReturnType<typeof prepareImageManifest>>) => {
+	const path = resolve(svxDirectory, imageManifestName);
+	if (!manifest && !existsSync(path)) return;
+	await writeFile(path, renderManifest(manifest ?? {}), 'utf8');
+};
+
 type PendingExport = { path: string; hash: string | null; mtimeMs: number | null };
 
 const renderBoundary = async (posts: Post[]) => {
@@ -208,15 +219,17 @@ export const pinMismatch = (pins: PinnedRevision[], going: PinnedRevision[], edi
 	].filter(Boolean).join('; ');
 };
 
+export type PublishOptions = { imageTarget?: ImageTarget | null };
+
 // A manual publish ships the staged batch now, so a pending schedule for it is cancelled in the same lock.
-export const runPublish = () => withCheckoutLock(async () => {
-	const result = await publishLocked();
+export const runPublish = (options: PublishOptions = {}) => withCheckoutLock(async () => {
+	const result = await publishLocked(undefined, options);
 	if (result.commit) cancelAllPending();
 	return result;
 });
 
 // pins: publish only if the staged batch is exactly these revisions; anything else throws PinnedBatchError before writing.
-export const publishLocked = async (pins?: PinnedRevision[]) => {
+export const publishLocked = async (pins?: PinnedRevision[], options: PublishOptions = {}) => {
 	const branchError = mainBranchError(await getCurrentBranch());
 	if (branchError) throw new Error(branchError);
 
@@ -267,11 +280,13 @@ export const publishLocked = async (pins?: PinnedRevision[]) => {
 	}
 
 	const liveSet = buildLiveSet(posts, published, staged);
+	const imageManifest = await prepareImageManifest(liveSet, options.imageTarget === undefined ? defaultImageTarget() : options.imageTarget);
 	const paths = [svxGitDirectory, iconGitDirectory, ...going.map((post) => getPostGitPath(post.path))];
 	const snapshot = await snapshotPublishTree(paths);
 	let committed = false;
 	try {
 		await renderSvxDirectory(liveSet);
+		await writeImageManifest(imageManifest);
 		const exports = await renderBoundary(going);
 		const build = await runCommand('build', BLOG_BUILD_COMMAND ?? 'pnpm build', contentBaseDirectory);
 		const runAt = new Date().toISOString();

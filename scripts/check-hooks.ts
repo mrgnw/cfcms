@@ -10,7 +10,14 @@ const privateEnvModule =
 	'export const BLOG_CMS_DB=process.env.BLOG_CMS_DB;' +
 	'export const BLOG_CMS_DEPLOY_STATE_FILE=process.env.BLOG_CMS_DEPLOY_STATE_FILE;' +
 	'export const BLOG_CONTENT_BASE_DIR=process.env.BLOG_CONTENT_BASE_DIR;' +
-	'export const BLOG_BUILD_COMMAND=process.env.BLOG_BUILD_COMMAND;';
+	'export const BLOG_BUILD_COMMAND=process.env.BLOG_BUILD_COMMAND;' +
+	'export const R2_ACCOUNT_ID=process.env.R2_ACCOUNT_ID;' +
+	'export const R2_ACCESS_KEY_ID=process.env.R2_ACCESS_KEY_ID;' +
+	'export const R2_SECRET_ACCESS_KEY=process.env.R2_SECRET_ACCESS_KEY;' +
+	'export const R2_IMAGE_BUCKET=process.env.R2_IMAGE_BUCKET;' +
+	'export const R2_MASTERS_BUCKET=process.env.R2_MASTERS_BUCKET;' +
+	'export const R2_MASTERS_JURISDICTION=process.env.R2_MASTERS_JURISDICTION;' +
+	'export const BLOG_IMAGE_BASE_URL=process.env.BLOG_IMAGE_BASE_URL;';
 
 const pathsModule = 'data:text/javascript,export const resolve=(path)=>path;';
 

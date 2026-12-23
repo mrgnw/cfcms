@@ -11,6 +11,7 @@ import {
 	setTriageField,
 	upsertVersion
 } from '#lib/server/db.js';
+import { ImageGcError, assertStoresConfigured, defaultGcStores, deleteUnreferencedImages, findUnreferencedImages } from '#lib/server/image-gc.js';
 import * as queue from '#lib/server/queue.js';
 import { CheckoutBusyError } from '#lib/server/checkout-lock.js';
 import { hasSiteVersion, shipsHeadText } from '#lib/server/pending.js';
@@ -137,6 +138,28 @@ export const actions = {
 
 		const { path, created } = await importLlmDraft(llmPath);
 		return { imported: { path, created, slug: (await getPost(path)).slug } };
+	},
+	findUnusedImages: async () => {
+		try {
+			assertStoresConfigured(defaultGcStores());
+			const images = await findUnreferencedImages();
+			return { unusedImages: { images, totalBytes: images.reduce((sum, image) => sum + image.bytes, 0) } };
+		} catch (caught) {
+			if (caught instanceof ImageGcError) return fail(400, { message: caught.message });
+			throw caught;
+		}
+	},
+	deleteUnusedImages: async ({ request }) => {
+		const names = (await request.formData()).getAll('name').map(String);
+		if (names.length === 0) return fail(400, { message: 'No images to remove' });
+		try {
+			const result = await deleteUnreferencedImages(names, defaultGcStores());
+			for (const failure of result.failed) console.error(`image clean-up: ${failure.name}: ${failure.reason}`);
+			return { removedImages: { deleted: result.deleted.length, kept: result.kept.length, failed: result.failed.map((entry) => entry.name) } };
+		} catch (caught) {
+			if (caught instanceof ImageGcError) return fail(400, { message: caught.message });
+			throw caught;
+		}
 	},
 	stage: async ({ request }) => {
 		const form = await request.formData();

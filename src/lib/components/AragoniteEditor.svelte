@@ -1,9 +1,10 @@
 <script lang="ts">
-	import { onMount, untrack } from 'svelte';
+	import { onDestroy, onMount, untrack } from 'svelte';
 	import type { EditorInstance, PresentationMode } from '@voithos-labs/aragonite';
 	import { Editor } from '@voithos-labs/aragonite/svelte';
 	import { focusOnBlankTap } from '#lib/blank-tap.js';
 	import { plugins } from '#lib/aragonite/plugins.js';
+	import { imageFiles, insertImages, type ImageStatus } from '#lib/image-upload.js';
 	import '@fontsource/ibm-plex-mono/400.css';
 	import '@fontsource/ibm-plex-mono/500.css';
 	import '@voithos-labs/aragonite/styles/editor-theme.css';
@@ -12,9 +13,10 @@
 		value: string;
 		mode: PresentationMode;
 		onChange?: (markdown: string) => void;
+		onImageStatus?: (status: ImageStatus) => void;
 	};
 
-	let { value, mode, onChange }: Props = $props();
+	let { value, mode, onChange, onImageStatus }: Props = $props();
 
 	// A new object on every load, so a write of the same text still reaches the editor
 	// (Aragonite consumer guide, "Loading another document").
@@ -44,8 +46,12 @@
 	export async function insertMarkdown(markdown: string, inline = false) {
 		if (!editor) return;
 		const landed = await editor.insertMarkdown(markdown, { placement: inline ? 'caret' : 'below' });
-		if (landed) return;
 		// No caret in the editor: append, as there is nowhere better to put it.
+		if (!landed) appendMarkdown(markdown);
+	}
+
+	function appendMarkdown(markdown: string) {
+		if (!editor) return;
 		const current = editor.getSource().replace(/\s+$/, '');
 		const next = current ? `${current}\n\n${markdown}\n` : `${markdown}\n`;
 		doc = { text: next };
@@ -56,12 +62,56 @@
 		Array.from(e.dataTransfer?.types ?? []).includes('application/x-ref-md');
 
 	function onDragOver(e: DragEvent) {
-		if (!acceptsDrag(e)) return;
+		if (!acceptsDrag(e) && !Array.from(e.dataTransfer?.types ?? []).includes('Files')) return;
 		e.preventDefault();
 		if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
 	}
 
+	let destroyed = false;
+	let uploading = false;
+
+	onDestroy(() => {
+		destroyed = true;
+		if (uploading) onImageStatus?.({ text: '', error: false });
+	});
+
+	function addImages(files: File[]) {
+		const ed = editor;
+		if (!ed) return;
+		let anchor = { source: ed.getSource(), selection: ed.getSelection() };
+		const insertAtAnchor = async (md: string) => {
+			if (destroyed) return false;
+			const { selection, source } = anchor;
+			const placed = selection !== null && ed.getSource() === source && (await ed.setSelection(selection));
+			if (destroyed) return false;
+			if (placed) await insertMarkdown(md);
+			else appendMarkdown(md);
+			anchor = { source: ed.getSource(), selection: ed.getSelection() };
+			return true;
+		};
+		uploading = true;
+		void insertImages(files, insertAtAnchor, (status) => {
+			if (!destroyed) onImageStatus?.(status);
+		}).finally(() => (uploading = false));
+	}
+
+	function onPaste(e: ClipboardEvent) {
+		const files = imageFiles(e.clipboardData, 'paste');
+		if (files.length === 0) return;
+		e.preventDefault();
+		e.stopPropagation();
+		addImages(files);
+	}
+
 	function onDrop(e: DragEvent) {
+		const files = imageFiles(e.dataTransfer, 'drop');
+		if (files.length > 0 && editor) {
+			e.preventDefault();
+			e.stopPropagation();
+			editor.placeCaretAtPoint(e.clientX, e.clientY);
+			addImages(files);
+			return;
+		}
 		const md = e.dataTransfer?.getData('application/x-ref-md');
 		if (!md || !editor) return;
 		e.preventDefault();
@@ -78,6 +128,7 @@
 	aria-label="Post body editor"
 	ondragovercapture={onDragOver}
 	ondropcapture={onDrop}
+	onpastecapture={onPaste}
 	{@attach focusOnBlankTap((x, y) => editor?.placeCaretAtPoint(x, y))}
 >
 	<div class="aragonite-host">
