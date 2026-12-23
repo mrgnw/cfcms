@@ -56,13 +56,13 @@ async function runBucket(bucket: string, checkPublic: boolean): Promise<void> {
 		}
 		pass(`${bucket} get bytes match`);
 		if (checkPublic) {
-			const response = await fetch(`${config.imageBaseUrl}/${key}`, { signal: AbortSignal.timeout(10_000) });
+			const response = await fetch(`${config.imageBaseUrl}/${key}`, { redirect: 'manual', signal: AbortSignal.timeout(10_000) });
 			if (response.status !== 200) fail(`image public fetch returned HTTP ${response.status}`);
 			if (response.headers.get('content-type') !== 'text/plain; charset=utf-8') {
-				fail('image public fetch content-type mismatch');
+				fail(`image public fetch content-type was ${response.headers.get('content-type')}`);
 			}
 			if (response.headers.get('cache-control') !== IMMUTABLE_CACHE_CONTROL) {
-				fail('image public fetch cache-control mismatch');
+				fail(`image public fetch cache-control was ${response.headers.get('cache-control')}`);
 			}
 			pass('image public fetch HTTP 200, content-type and cache-control match');
 		}
@@ -75,10 +75,11 @@ async function runBucket(bucket: string, checkPublic: boolean): Promise<void> {
 	}
 }
 
-try {
-	await runBucket(config.imageBucket, true);
-	await runBucket(config.mastersBucket, false);
-} catch (caught) {
-	console.error(`FAIL ${caught instanceof Error ? caught.message : String(caught)}`);
-	process.exitCode = 1;
+for (const [bucket, checkPublic] of [[config.imageBucket, true], [config.mastersBucket, false]] as const) {
+	try {
+		await runBucket(bucket, checkPublic);
+	} catch (caught) {
+		console.error(`FAIL ${caught instanceof Error ? caught.message : String(caught)}`);
+		process.exitCode = 1;
+	}
 }
