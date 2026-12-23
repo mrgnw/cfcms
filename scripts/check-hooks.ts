@@ -16,6 +16,7 @@ const privateEnvModule =
 	'export const R2_SECRET_ACCESS_KEY=process.env.R2_SECRET_ACCESS_KEY;' +
 	'export const R2_IMAGE_BUCKET=process.env.R2_IMAGE_BUCKET;' +
 	'export const R2_MASTERS_BUCKET=process.env.R2_MASTERS_BUCKET;' +
+	'export const R2_MASTERS_JURISDICTION=process.env.R2_MASTERS_JURISDICTION;' +
 	'export const BLOG_IMAGE_BASE_URL=process.env.BLOG_IMAGE_BASE_URL;';
 
 const pathsModule = 'data:text/javascript,export const resolve=(path)=>path;';

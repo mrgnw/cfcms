@@ -10,5 +10,6 @@ export const variables = defineEnvVars({
 	R2_SECRET_ACCESS_KEY: { schema: (input) => input },
 	R2_IMAGE_BUCKET: { schema: (input) => input },
 	R2_MASTERS_BUCKET: { schema: (input) => input },
+	R2_MASTERS_JURISDICTION: { schema: (input) => input },
 	BLOG_IMAGE_BASE_URL: { schema: (input) => input }
 });

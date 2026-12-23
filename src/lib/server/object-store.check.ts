@@ -39,7 +39,8 @@ async function withFakeS3(
 		imageBucket: 'images',
 		mastersBucket: 'masters',
 		imageBaseUrl: 'https://img.example.test',
-		endpoint: `http://127.0.0.1:${port}`
+		endpoint: `http://127.0.0.1:${port}`,
+		mastersEndpoint: `http://127.0.0.1:${port}`
 	};
 	try {
 		await run(config, requests);
@@ -82,9 +83,54 @@ test('config loads only when every variable is set', () => {
 	const config = loadObjectStoreConfig(full);
 	assert.equal(config?.imageBaseUrl, 'https://img.example.test');
 	assert.equal(config?.endpoint, 'https://acct.r2.cloudflarestorage.com');
+	assert.equal(config?.mastersEndpoint, config?.endpoint);
 	assert.equal(loadObjectStoreConfig({}), null);
 	assert.equal(loadObjectStoreConfig({ ...full, R2_SECRET_ACCESS_KEY: '  ' }), null);
 	assert.equal(loadObjectStoreConfig({ ...full, BLOG_IMAGE_BASE_URL: undefined }), null);
+});
+
+test('masters jurisdiction selects the masters endpoint and rejects unknown values', () => {
+	const full = {
+		R2_ACCOUNT_ID: 'acct',
+		R2_ACCESS_KEY_ID: 'id',
+		R2_SECRET_ACCESS_KEY: 'secret',
+		R2_IMAGE_BUCKET: 'images',
+		R2_MASTERS_BUCKET: 'masters',
+		BLOG_IMAGE_BASE_URL: 'https://img.example.test'
+	};
+	const eu = loadObjectStoreConfig({ ...full, R2_MASTERS_JURISDICTION: 'eu' });
+	assert.equal(eu?.mastersEndpoint, 'https://acct.eu.r2.cloudflarestorage.com');
+	assert.equal(eu?.endpoint, 'https://acct.r2.cloudflarestorage.com');
+	assert.equal(
+		loadObjectStoreConfig({ ...full, R2_MASTERS_JURISDICTION: ' fedramp ' })?.mastersEndpoint,
+		'https://acct.fedramp.r2.cloudflarestorage.com'
+	);
+	for (const blank of [undefined, '', '  ']) {
+		const config = loadObjectStoreConfig({ ...full, R2_MASTERS_JURISDICTION: blank });
+		assert.equal(config?.mastersEndpoint, config?.endpoint);
+	}
+	assert.equal(loadObjectStoreConfig({ ...full, R2_MASTERS_JURISDICTION: 'us' }), null);
+	assert.equal(loadObjectStoreConfig({ ...full, R2_MASTERS_JURISDICTION: 'eu.evil.test/' }), null);
+});
+
+test('R2 store sends masters bucket requests to the masters endpoint and image bucket requests to the default endpoint', async () => {
+	await withFakeS3(
+		(_request, response) => response.end(listingXml(['r1/a/560.avif'], null)),
+		async (defaultConfig, defaultRequests) => {
+			await withFakeS3(
+				(_request, response) => response.end(listingXml(['r1/m/orig.png'], null)),
+				async (mastersConfig, mastersRequests) => {
+					const config: ObjectStoreConfig = { ...defaultConfig, mastersEndpoint: mastersConfig.endpoint };
+					const images = await createR2ObjectStore(config, config.imageBucket, FAST).list('r1/');
+					const masters = await createR2ObjectStore(config, config.mastersBucket, FAST).list('r1/');
+					assert.deepEqual(images, new Set(['r1/a/560.avif']));
+					assert.deepEqual(masters, new Set(['r1/m/orig.png']));
+					assert.deepEqual(defaultRequests.map((request) => new URL(request.url!, 'http://fake').pathname), ['/images']);
+					assert.deepEqual(mastersRequests.map((request) => new URL(request.url!, 'http://fake').pathname), ['/masters']);
+				}
+			);
+		}
+	);
 });
 
 test('R2 list follows continuation tokens and decodes keys', async () => {

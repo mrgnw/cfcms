@@ -150,6 +150,7 @@ CREATE TABLE images (
 - The bucket listing is the cache index. cfcms keeps no table of outputs and no local copy of them. An output that is missing is derived again from the master.
 - cfcms talks to R2 through the S3 API with `aws4fetch` (MIT, no dependencies). Environment: `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_IMAGE_BUCKET`, `R2_MASTERS_BUCKET`, `BLOG_IMAGE_BASE_URL`. The token has Object Read & Write on those two buckets only. Secrets are never logged.
 - The store sits behind a two-method interface (`list(prefix)`, `putIfAbsent(key, bytes, contentType)`) with an in-memory implementation for checks.
+- The masters bucket may live in a Cloudflare jurisdiction (its S3 endpoint is `<account>.eu.r2.cloudflarestorage.com`); set `R2_MASTERS_JURISDICTION` to `eu` or `fedramp`.
 
 ### Publish
 

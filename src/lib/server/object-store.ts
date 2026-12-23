@@ -4,6 +4,7 @@ import {
 	R2_ACCOUNT_ID,
 	R2_IMAGE_BUCKET,
 	R2_MASTERS_BUCKET,
+	R2_MASTERS_JURISDICTION,
 	R2_SECRET_ACCESS_KEY
 } from '$app/env/private';
 import { AwsClient } from 'aws4fetch';
@@ -26,6 +27,7 @@ export type ObjectStoreConfig = {
 	mastersBucket: string;
 	imageBaseUrl: string;
 	endpoint: string;
+	mastersEndpoint: string;
 };
 
 export type ObjectStoreLimits = {
@@ -58,6 +60,7 @@ type EnvSource = {
 	R2_SECRET_ACCESS_KEY?: string;
 	R2_IMAGE_BUCKET?: string;
 	R2_MASTERS_BUCKET?: string;
+	R2_MASTERS_JURISDICTION?: string;
 	BLOG_IMAGE_BASE_URL?: string;
 };
 
@@ -67,8 +70,11 @@ const privateEnv: EnvSource = {
 	R2_SECRET_ACCESS_KEY,
 	R2_IMAGE_BUCKET,
 	R2_MASTERS_BUCKET,
+	R2_MASTERS_JURISDICTION,
 	BLOG_IMAGE_BASE_URL
 };
+
+const JURISDICTIONS: ReadonlySet<string> = new Set(['eu', 'fedramp']);
 
 export function loadObjectStoreConfig(source: EnvSource = privateEnv): ObjectStoreConfig | null {
 	const accountId = source.R2_ACCOUNT_ID?.trim();
@@ -80,6 +86,9 @@ export function loadObjectStoreConfig(source: EnvSource = privateEnv): ObjectSto
 	if (!accountId || !accessKeyId || !secretAccessKey || !imageBucket || !mastersBucket || !imageBaseUrl) {
 		return null;
 	}
+	const jurisdiction = source.R2_MASTERS_JURISDICTION?.trim() ?? '';
+	if (jurisdiction && !JURISDICTIONS.has(jurisdiction)) return null;
+	const endpoint = `https://${accountId}.r2.cloudflarestorage.com`;
 	return {
 		accountId,
 		accessKeyId,
@@ -87,7 +96,8 @@ export function loadObjectStoreConfig(source: EnvSource = privateEnv): ObjectSto
 		imageBucket,
 		mastersBucket,
 		imageBaseUrl,
-		endpoint: `https://${accountId}.r2.cloudflarestorage.com`
+		endpoint,
+		mastersEndpoint: jurisdiction ? `https://${accountId}.${jurisdiction}.r2.cloudflarestorage.com` : endpoint
 	};
 }
 
@@ -126,7 +136,8 @@ export function createR2ObjectStore(
 		region: 'auto',
 		retries: 0
 	});
-	const bucketUrl = `${config.endpoint}/${encodeURIComponent(bucket)}`;
+	const endpoint = bucket === config.mastersBucket ? config.mastersEndpoint : config.endpoint;
+	const bucketUrl = `${endpoint}/${encodeURIComponent(bucket)}`;
 	let tail: Promise<unknown> = Promise.resolve();
 
 	function serial<T>(task: () => Promise<T>): Promise<T> {
