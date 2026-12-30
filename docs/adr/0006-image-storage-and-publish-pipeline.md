@@ -182,7 +182,7 @@ Before the existing snapshot, render, build, commit and push:
 
 ### Blog change
 
-- One rehype plugin in the blog reads `src/posts/images.json`. It replaces an `img` whose `src` is a manifest key with `<picture>`, the manifest's `<source>` elements, and an `<img>` carrying `src`, `width`, `height`, the alt text, `loading="lazy"` and `decoding="async"`. The blog owns `sizes`, because it owns the layout.
+- One blog plugin (an mdsvex 1 parse plugin, `src/lib/post-images.js`; mdsvex 1 has no rehype plugins) reads `src/posts/images.json`. It replaces an `img` whose `src` is a manifest key with `<picture>`, the manifest's `<source>` elements, and an `<img>` carrying `src`, `width`, `height`, the alt text, `loading="lazy"` and `decoding="async"`. The blog owns `sizes`, because it owns the layout.
 - A `src` that matches the hashed name pattern and is missing from the manifest throws, which fails the build gate. Other `/img/` paths (the blog's own static files) are left alone.
 - The blog's CSS already sets `max-width: 100%; height: auto` on images, so width and height attributes only reserve space.
 - Alt text stays in the Markdown and is carried through. The plugin must escape `"`, `{` and `}` in it.
