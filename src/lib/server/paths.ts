@@ -6,4 +6,5 @@ export const contentDirectory = resolve(contentBaseDirectory, 'content');
 export const svxDirectory = resolve(contentBaseDirectory, 'src/posts');
 
 export const databasePath = resolve(BLOG_CMS_DB ?? resolve(process.cwd(), '.data/cms.db'));
+export const imageDatabasePath = resolve(dirname(databasePath), 'images.db');
 export const lagLogPath = resolve(dirname(databasePath), 'lag.jsonl');

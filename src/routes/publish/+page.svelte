@@ -14,6 +14,7 @@
 	pendingPush={data.pendingPush}
 	publicationRecovery={data.publicationRecovery}
 	backupStatus={data.backupStatus}
+	mastersBackup={data.mastersBackup}
 	schedule={data.schedule}
 	scheduleDrift={data.scheduleDrift}
 />

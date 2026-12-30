@@ -11,6 +11,7 @@
 	import AragoniteEditor from './AragoniteEditor.svelte';
 	import type { PresentationMode } from '@voithos-labs/aragonite';
 	import ReferencePane from './ReferencePane.svelte';
+	import type { ImageStatus } from '#lib/image-upload.js';
 	import { isBlankDraft, parseFrontmatter, serializeFrontmatter } from '#lib/frontmatter.js';
 	import { applySegment as applySegmentTo } from '#lib/segment-diff.js';
 	import { TriageSync, triageOf, type TriageProblem, type TriageReply } from '#lib/triage.js';
@@ -193,6 +194,9 @@
 			localStorage.setItem(MODE_KEY, next);
 		} catch {}
 	}
+
+	let imageStatus = $state<ImageStatus>({ text: '', error: false });
+	const setImageStatus = (next: ImageStatus) => (imageStatus = next);
 
 	let referenceOpen = $state(untrack(() => (versions?.length ?? 0) > 0));
 
@@ -454,6 +458,7 @@
 		{#if post.slug && !post.path.endsWith('.llm.md')}<a class="post-id" href={resolve('/[[stage=stage]]/posts/[slug]/history', { slug: post.slug })}>history</a>{/if}
 	</div>
 	<div class="status-row">
+		<span class={['image-status', imageStatus.error && 'error']} role="status">{imageStatus.text}</span>
 		{#if editorKind === 'aragonite'}
 			<select
 				class="mode-select"
@@ -847,9 +852,9 @@
 
 		<section class="editor-body">
 			{#if editorKind === 'aragonite'}
-				<AragoniteEditor bind:this={bodyEditor} value={bodyField} mode={aragoniteMode} onChange={onBodyChange} />
+				<AragoniteEditor bind:this={bodyEditor} value={bodyField} mode={aragoniteMode} onChange={onBodyChange} onImageStatus={setImageStatus} />
 			{:else}
-				<MilkdownEditor bind:this={bodyEditor} value={bodyField} onChange={onBodyChange} />
+				<MilkdownEditor bind:this={bodyEditor} value={bodyField} onChange={onBodyChange} onImageStatus={setImageStatus} />
 			{/if}
 		</section>
 	</div>
@@ -899,6 +904,16 @@
 
 	.editor-switch {
 		min-width: calc(9ch + 16px);
+	}
+
+	.image-status {
+		align-self: center;
+		color: var(--ink-2);
+		font-size: 12px;
+	}
+
+	.image-status.error {
+		color: var(--danger);
 	}
 
 	.mode-select {

@@ -7,6 +7,7 @@
 	import { focusOnBlankTap } from '#lib/blank-tap.js';
 	import { languages, theme } from '#lib/code/twinkleplop.js';
 	import { fenceMeta } from '#lib/code/fence-meta.js';
+	import { imageFiles, insertImages, type ImageStatus } from '#lib/image-upload.js';
 	import '$blog/styles/code-theme.css';
 	import '@fontsource/ibm-plex-mono/400.css';
 	import '@fontsource/ibm-plex-mono/500.css';
@@ -19,9 +20,10 @@
 	type Props = {
 		value: string;
 		onChange?: (markdown: string) => void;
+		onImageStatus?: (status: ImageStatus) => void;
 	};
 
-	let { value, onChange }: Props = $props();
+	let { value, onChange, onImageStatus }: Props = $props();
 
 	let host: HTMLDivElement;
 	let crepe: Crepe | null = null;
@@ -37,7 +39,9 @@
 					mode: 'doc'
 				},
 				[CrepeFeature.CodeMirror]: { theme }
-			}
+			},
+			// Crepe's image block writes its resize ratio into the alt text (`![1.00](src)`).
+			features: { [CrepeFeature.ImageBlock]: false }
 		});
 		// README.md "Code blocks": why One Dark is replaced via theme and languages are set here
 		crepe.editor.config((ctx) => ctx.update(codeBlockConfig.key, (config) => ({ ...config, languages })));
@@ -64,7 +68,7 @@
 		Array.from(e.dataTransfer?.types ?? []).includes('application/x-ref-md');
 
 	function onDragOver(e: DragEvent) {
-		if (!acceptsDrag(e)) return;
+		if (!acceptsDrag(e) && !Array.from(e.dataTransfer?.types ?? []).includes('Files')) return;
 		e.preventDefault();
 		if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
 	}
@@ -98,7 +102,49 @@
 		view.focus();
 	}
 
+	let destroyed = false;
+	let uploading = false;
+
+	function addImages(files: File[], pos: number) {
+		if (!view) return;
+		let anchor = { doc: view.state.doc, pos };
+		const insertAtAnchor = (md: string) => {
+			if (destroyed || !view) return false;
+			const { doc } = view.state;
+			const target = doc === anchor.doc ? Selection.near(doc.resolve(anchor.pos)) : Selection.atEnd(doc);
+			view.dispatch(view.state.tr.setSelection(target));
+			insertMarkdown(md);
+			anchor = { doc: view.state.doc, pos: view.state.selection.to };
+			return true;
+		};
+		uploading = true;
+		void insertImages(files, insertAtAnchor, (status) => {
+			if (!destroyed) onImageStatus?.(status);
+		}).finally(() => (uploading = false));
+	}
+
+	function onImagePaste(e: ClipboardEvent) {
+		const files = imageFiles(e.clipboardData, 'paste');
+		if (files.length === 0 || !view) return;
+		e.preventDefault();
+		e.stopPropagation();
+		addImages(files, view.state.selection.to);
+	}
+
+	function onImageDrop(e: DragEvent) {
+		const files = imageFiles(e.dataTransfer, 'drop');
+		if (files.length === 0 || !view) return;
+		e.preventDefault();
+		e.stopPropagation();
+		const at = view.posAtCoords({ left: e.clientX, top: e.clientY });
+		if (!at) return addImages(files, view.state.selection.to);
+		const resolved = view.state.doc.resolve(at.pos);
+		addImages(files, resolved.parent.isTextblock ? resolved.end() : at.pos);
+	}
+
 	onDestroy(() => {
+		destroyed = true;
+		if (uploading) onImageStatus?.({ text: '', error: false });
 		crepe?.destroy();
 	});
 
@@ -121,6 +167,8 @@
 	aria-label="Post body editor"
 	ondragover={onDragOver}
 	ondrop={onDrop}
+	onpastecapture={onImagePaste}
+	ondropcapture={onImageDrop}
 ></div>
 
 <style>

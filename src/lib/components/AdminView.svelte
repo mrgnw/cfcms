@@ -3,6 +3,7 @@
 	import { goto, refreshAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import type { LlmDraftStatus } from '#lib/llm-drafts.js';
+	import UnusedImagesPanel from './UnusedImagesPanel.svelte';
 
 	let { llmDrafts }: { llmDrafts: LlmDraftStatus[] } = $props();
 
@@ -143,6 +144,8 @@
 			{/each}
 		</div>
 	</section>
+
+	<UnusedImagesPanel />
 </div>
 
 <style>
